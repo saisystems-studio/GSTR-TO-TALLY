@@ -46,7 +46,7 @@ def bad(message, code, status=400):
 
 
 DISCOVERY_FRESH_SECONDS = 45
-META_FIELDS = ("edition", "tss_details", "virtual_user_limit", "license_administrator", "gateway_server", "registered_email", "tss_expiry_date", "tss_active", "company_name", "company_gstin")
+META_FIELDS = ("edition", "tss_details", "virtual_user_limit", "license_administrator", "gateway_server", "registered_email", "tss_expiry_date", "tss_active", "tss_status", "company_name", "company_gstin")
 
 
 def digest(value):
@@ -95,6 +95,8 @@ def tally_details(tally):
            "license_admin": m.get("license_administrator"), "tss_expiry": m.get("tss_expiry_date"),
            "gstin": m.get("company_gstin"), "company_name": m.get("company_name")}
     tss = m.get("tss_active", m.get("tss_details"))
+    if tss in (None, "") and m.get("tss_status"):
+        tss = str(m["tss_status"]).strip().lower() == "active"
     if tss not in (None, ""):
         out["tss_active"] = tss
     return {k: v for k, v in out.items() if v not in (None, "")}

@@ -397,6 +397,11 @@ def read_license_meta():
     admin = param('AdminEmailID')
     if admin:
         meta['license_administrator'] = admin
+    # The only licence-status value TallyPrime returns (same field the backend reader maps to TSS). Reported as read: Yes -> Active,
+    # No -> Inactive; blank when Tally returns nothing. TSS expiry is NOT readable and is never sent.
+    licensed = param('IsLicensedMode').lower()
+    if licensed in ('yes', 'no'):
+        meta['tss_status'] = 'Active' if licensed == 'yes' else 'Inactive'
     return meta
 
 
