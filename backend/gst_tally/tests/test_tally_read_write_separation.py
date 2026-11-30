@@ -718,7 +718,11 @@ class Step6PreflightTests(TestCase):
 
         self.assertEqual(result["batch_status"], "TALLY_CURRENT_PERIOD_MISMATCH")
         self.assertEqual(row["status"], "Not Attempted")
-        self.assertIn("current period ends on 31-03-2025", row["reason"])
+        self.assertIn("after Tally's open period end (31-03-2025)", row["reason"])
+        # The message names the voucher's OWN date, the file's date range, the Tally period and the fix.
+        self.assertIn("Invoice date 01-04-2025", row["reason"])
+        self.assertIn("Invoice dates 01-04-2025", result["message"])   # file range + Tally period live in the file-level message
+        self.assertIn("Alt+F2", row["reason"])
         self.assertFalse(client.write_payloads)
 
     def test_preflight_failure_produces_not_attempted_and_blocks_writes(self):

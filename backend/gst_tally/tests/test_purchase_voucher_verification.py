@@ -305,3 +305,57 @@ class PartyLedgerVerificationTests(SimpleTestCase):
         result = verify_voucher(Client(raw), COMPANY, _real_voucher_587())
 
         self.assertTrue(result["found"], result.get("reason"))
+
+
+class ZeroRatePurchaseReadBackTests(SimpleTestCase):
+    """Valid 0% purchases: Tally returns an empty rate on the taxable ledger entry."""
+
+    def details(self, actual_entries, tax_allocations=()):
+        from gst_tally.tally.voucher_verification import _verification_details
+        voucher = {"invoice_number": "SA-78", "rate_allocations": [
+            {"account_ledger": "GST Purchase", "gst_rate": "0", "taxable_value": "1000.00"}],
+            "tax_allocations": list(tax_allocations), "rounding_adjustment": "0.00"}
+        return _verification_details(voucher, {"ledger_entries": actual_entries})
+
+    def test_zero_percent_purchase_with_empty_actual_rate_is_not_a_missing_ledger(self):
+        diff = self.details([{"ledger": "GST Purchase", "amount": "1000.00", "gst_rate": ""}])
+        self.assertFalse(diff["verification_difference"]["missing_purchase_allocations"])
+
+    def test_zero_percent_still_fails_when_amount_differs(self):
+        diff = self.details([{"ledger": "GST Purchase", "amount": "900.00", "gst_rate": ""}])
+        self.assertTrue(diff["verification_difference"]["amount_differences"])
+
+    def test_zero_percent_still_fails_when_ledger_absent_or_taxed(self):
+        self.assertTrue(self.details([{"ledger": "Other", "amount": "1000.00", "gst_rate": ""}])["verification_difference"]["missing_purchase_allocations"])
+        taxed = self.details([{"ledger": "GST Purchase", "amount": "1000.00", "gst_rate": ""},
+                              {"ledger": "Input CGST", "amount": "90.00", "gst_rate": ""}])
+        self.assertTrue(taxed["verification_difference"]["missing_purchase_allocations"])
+
+
+class UnknownRateSourceReadBackTests(SimpleTestCase):
+    """Official GSTR-2B Excel/JSON sheets carry NO rate. mappings.py books those on the common rate-less 'GST Purchase' ledger with
+    CGST/SGST ledgers (rate_available=False). Read-back must match them on ledger+amount, never fail them as a missing 0% ledger."""
+
+    def details(self, actual_entries, rate_available, tax=True):
+        from gst_tally.tally.voucher_verification import _verification_details
+        taxes = [{"ledger": "GST Input CGST", "component": "CGST", "amount": "202.86"},
+                 {"ledger": "GST Input SGST/UTGST", "component": "SGST", "amount": "202.86"}] if tax else []
+        voucher = {"invoice_number": "SA-78", "rate_allocations": [
+            {"account_ledger": "GST Purchase", "gst_rate": "0", "rate_available": rate_available, "taxable_value": "3589.23"}],
+            "tax_allocations": taxes, "rounding_adjustment": "0.00"}
+        return _verification_details(voucher, {"ledger_entries": actual_entries})["verification_difference"]
+
+    ACTUAL = [{"ledger": "GST Purchase", "amount": "3589.23", "gst_rate": ""},
+              {"ledger": "GST Input CGST", "amount": "202.86", "gst_rate": ""},
+              {"ledger": "GST Input SGST/UTGST", "amount": "202.86", "gst_rate": ""}]
+
+    def test_rate_unknown_taxed_invoice_verifies(self):
+        self.assertFalse(self.details(self.ACTUAL, rate_available=False)["missing_purchase_allocations"])
+
+    def test_a_genuine_zero_rate_with_tax_entries_still_fails_closed(self):
+        self.assertTrue(self.details(self.ACTUAL, rate_available=True)["missing_purchase_allocations"])
+
+    def test_rate_unknown_still_fails_on_missing_ledger_or_wrong_amount(self):
+        self.assertTrue(self.details([self.ACTUAL[1], self.ACTUAL[2]], rate_available=False)["missing_purchase_allocations"])
+        wrong = [{"ledger": "GST Purchase", "amount": "100.00", "gst_rate": ""}, *self.ACTUAL[1:]]
+        self.assertTrue(self.details(wrong, rate_available=False)["amount_differences"])
