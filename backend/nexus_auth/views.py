@@ -509,7 +509,7 @@ class ConnectorPairView(PublicView):
     def post(self, request):
         fp = fingerprint(request)
         row = ConnectorEnrollment.objects.filter(enrollment_id=request.data.get("enrollment_id")).first() if re.fullmatch(r"[0-9a-fA-F-]{36}", str(request.data.get("enrollment_id", ""))) else None
-        if (not fp or not row or row.expires_at <= timezone.now() or row.consumed_at or row.owner_id
+        if (not fp or not row or row.expires_at <= timezone.now() or row.consumed_at or getattr(row, "owner_id", None)
                 or row.proof_hash != digest(request.data.get("proof", "")) or (row.browser_device and row.browser_device != fp)):
             return bad("Connector pairing is invalid or expired. Reopen the connector.", "pairing_invalid")
         row.browser_device = fp
