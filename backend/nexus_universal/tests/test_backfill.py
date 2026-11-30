@@ -26,3 +26,17 @@ class BackfillTests(TestCase):
             with self.assertRaises(CommandError):
                 call_command("universal_backfill", "--execute", stdout=StringIO())
         call.assert_not_called(); self.assertEqual(UniversalRegistration.objects.count(), 0)
+
+
+class ExternalIdReconcileTests(TestCase):
+    def test_not_found_by_external_id_is_retried_by_serial_only(self):
+        from nexus_universal import mirror
+        calls = []
+        def fake(op, body, **kw):
+            calls.append(body)
+            if "external_customer_id" in body:
+                raise client.UniversalError(404, "CUSTOMER_NOT_FOUND", "x")
+            return {"state": "ACTIVE", "license_type": "ONE_YEAR", "customer_id": 5}
+        with patch.object(client, "call", side_effect=fake):
+            self.assertEqual(mirror._validate("GSTR-776776311")["state"], "ACTIVE")
+        self.assertEqual(calls[1], {"serial_number": "776776311"})
