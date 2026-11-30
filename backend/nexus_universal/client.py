@@ -21,6 +21,8 @@ SAFE_RETRY = {"session_introspect", "validate_license", "usage"}  # idempotent r
 
 ENDPOINTS = {
     "register": "customers/register",
+    "tally_submit": "tally/submit",
+    "reconcile": "customers/reconcile",
     "login": "auth/verify",
     "change_password": "auth/change-password",
     "forgot_password": "auth/forgot-password",

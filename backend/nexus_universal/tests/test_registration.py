@@ -254,3 +254,49 @@ class ValidationRetryTests(TestCase):
         with mock.patch("nexus_universal.client.call") as m:
             routing.register_universal(FORM, "123456789")
         m.assert_not_called(); self.assertEqual(UniversalRegistration.objects.get().status, "REGISTERED")
+
+
+@override_settings(**ON)
+class TallyDetailsTests(TestCase):
+    TALLY = {"serial": "123456789", "edition": "Gold", "license_admin": "a@b.co", "gstin": "33ABCDE1234F1Z5", "company_name": "ACME"}
+
+    def setUp(self):
+        _NOT_FOUND.start(); self.addCleanup(_NOT_FOUND.stop)
+        cache.clear()
+
+    def test_tally_object_sent_and_201_message_asks_for_email(self):
+        with mock.patch("nexus_universal.client.call", return_value={"status": "REGISTERED", "customer_id": 1}) as m:
+            r = routing.register_universal(FORM, "123456789", self.TALLY)
+        self.assertEqual(r.status_code, 201)
+        self.assertEqual(m.call_args[0][1]["tally"], self.TALLY)
+        self.assertIn("check your email", r.data["detail"].lower())
+        self.assertNotIn("Admin Approval", r.data["detail"])
+
+    def test_202_pending_tally_submits_details_then_registers(self):
+        calls = []
+
+        def fake(name, body=None, idempotency_key=None):
+            calls.append(name)
+            if name == "register":
+                return {"status": "PENDING_TALLY_VERIFICATION", "_http_status": 202, "problems": ["TSS"]}
+            return {"status": "REGISTERED", "customer_id": 5}
+        with mock.patch("nexus_universal.client.call", side_effect=fake):
+            r = routing.register_universal(FORM, "123456789", self.TALLY)
+        self.assertEqual((r.status_code, calls), (201, ["register", "tally_submit"]))
+        self.assertEqual(UniversalRegistration.objects.get().status, "REGISTERED")
+
+    def test_still_pending_shows_tally_problems_not_admin_approval(self):
+        def fake(name, body=None, idempotency_key=None):
+            return {"status": "PENDING_TALLY_VERIFICATION", "_http_status": 202, "problems": ["TSS is not active."]}
+        with mock.patch("nexus_universal.client.call", side_effect=fake):
+            r = routing.register_universal(FORM, "123456789", {"serial": "123456789"})
+        self.assertEqual((r.status_code, r.data["code"]), (202, "tally_verification_pending"))
+        self.assertNotIn("Admin Approval", r.data["detail"])
+
+    def test_obsolete_mapping_reconciled_then_reregistered(self):
+        UniversalRegistration.objects.create(external_customer_id="GSTR-123456789", status="REGISTERED")
+        def fake(name, body=None, idempotency_key=None):
+            return {"results": {"GSTR-123456789": "PURGED"}} if name == "reconcile" else {"status": "REGISTERED"}
+        with mock.patch("nexus_universal.client.call", side_effect=fake):
+            r = routing.register_universal(FORM, "123456789", self.TALLY)
+        self.assertEqual(r.status_code, 201)
