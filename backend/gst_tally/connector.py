@@ -1,6 +1,7 @@
 """Outbound connector API. Credentials never enter browser responses or logs."""
 import hashlib
 import re
+from django.core.cache import cache
 import uuid
 from datetime import timedelta
 
@@ -159,8 +160,10 @@ class ClaimEnrollmentView(PublicConnectorView):
         row = get_object_or_404(ConnectorEnrollment.objects.select_for_update(),
                               enrollment_id=request.data.get('enrollment_id'))
         token = str(request.data.get('token', ''))
-        if (row.expires_at <= timezone.now() or row.poll_hash != digest(request.data.get('poll_secret', ''))
-                or not re.fullmatch(r'[A-Za-z0-9_-]{64}', token)):
+        if row.expires_at <= timezone.now():
+            return Response({'status': 'expired', 'reason_code': 'ENROLLMENT_EXPIRED',
+                             'detail': 'This enrollment expired. The Connector will create a new one.'}, status=410)
+        if (row.poll_hash != digest(request.data.get('poll_secret', '')) or not re.fullmatch(r'[A-Za-z0-9_-]{64}', token)):
             raise ValidationError('Invalid enrollment.')
         # Client chooses and securely saves a random credential before exchange.
         # Lost responses can be recovered without storing plaintext on the VPS.
@@ -169,15 +172,40 @@ class ClaimEnrollmentView(PublicConnectorView):
                 return Response(self.credentials(row.agent))
             raise ValidationError('Enrollment already consumed.')
         if not row.owner_id:
-            return Response({'status': 'Waiting for website sign-in'}, status=202)
+            cache.delete(f'claim-reason:{row.enrollment_id}')
+            return Response({'status': 'Waiting for website sign-in', 'reason_code': 'SIGN_IN_REQUIRED',
+                             'message': 'Sign in to GSTR2Tally to finish pairing this Connector.'}, status=202)
+        claim_serial = str(request.data.get('tally_serial', '')).strip()
+        claim_gstin = str(request.data.get('company_gstin', '')).strip().upper()
         license = ProductLicense.objects.select_for_update().filter(customer=row.owner,
-            licensed_tally_serial=str(request.data.get('tally_serial', '')).strip(),
-            licensed_gstin=str(request.data.get('company_gstin', '')).strip().upper()).first()
+            licensed_tally_serial=claim_serial, licensed_gstin=claim_gstin).first()
         if not license:
-            license = self.nexus_mirror(row.owner, str(request.data.get('tally_serial', '')).strip(),
-                                        str(request.data.get('company_gstin', '')).strip().upper())
+            license = self.nexus_mirror(row.owner, claim_serial, claim_gstin)
         if not license or not license_allowed(license):
-            return Response({'status': 'Company Verification Required'}, status=202)
+            # Say exactly why (never a secret): stable reason_code + human message; the Connector keeps polling.
+            opened = int(request.data.get('companies_open') or 0) if str(request.data.get('companies_open') or '').isdigit() else 0
+            reachable = request.data.get('tally_reachable')
+            if reachable is False:
+                code, reason = 'TALLY_UNREACHABLE', 'TallyPrime is not reachable on this PC (open TallyPrime and enable its XML/ODBC port 9000).'
+            elif reachable is True and not claim_serial and str(request.data.get('companies_open', '')) == '0':
+                code, reason = 'NO_COMPANY_OPEN', 'TallyPrime is running but no company is open. Open the GST-registered company and retry.'
+            elif reachable is True and str(request.data.get('companies_open', '')) == '0':
+                code, reason = 'NO_COMPANY_OPEN', 'TallyPrime is running but no company is open. Open the GST-registered company and retry.'
+            elif not claim_serial:
+                code, reason = 'TALLY_SERIAL_UNAVAILABLE', 'TallyPrime did not report a license serial number.'
+            elif not re.fullmatch(r'[0-9A-Z]{15}', claim_gstin):
+                if str(request.data.get('gstin_count') or '').isdigit() and int(request.data.get('gstin_count')) > 1:
+                    code, reason = 'MULTIPLE_GST_REGISTRATIONS', 'This company has several GST registrations. Select the registration to use in TallyPrime and retry.'
+                elif opened > 1:
+                    code, reason = 'MULTIPLE_COMPANIES_OPEN', 'Several companies are open in TallyPrime. Keep only the GST-registered company open and retry.'
+                else:
+                    code, reason = 'COMPANY_GSTIN_NOT_DETECTED', 'No GST-registered company is selected in TallyPrime (company GSTIN not detected). Open the GST-registered company and retry.'
+            elif not nexus_authorized(row.owner, claim_serial):
+                code, reason = 'NEXUS_NOT_AUTHORIZED', 'This account is not authorised by Nexus for the Tally serial read from TallyPrime.'
+            else:
+                code, reason = 'LICENSE_NOT_FOUND', 'No active license matches this account, Tally serial and company GSTIN.'
+            cache.set(f'claim-reason:{row.enrollment_id}', {'code': code, 'message': reason}, 600)
+            return Response({'status': 'Company Verification Required', 'reason': reason, 'reason_code': code, 'message': reason}, status=202)
         device = LicensedDevice.objects.filter(license=license, device_fingerprint=str(row.installation_id)).first()
         if device and device.status != LicensedDevice.ACTIVE:
             return Response({'detail': 'Device requires administrator authorization.'}, status=403)
@@ -190,6 +218,7 @@ class ClaimEnrollmentView(PublicConnectorView):
             'token_hash': digest(token), 'installation_id': row.installation_id,
             'browser_device': row.browser_device,
             'last_seen_at': None, 'tally_reachable': False})
+        cache.delete(f'claim-reason:{row.enrollment_id}')
         row.agent, row.consumed_at = agent, timezone.now()
         row.save(update_fields=['agent', 'consumed_at'])
         return Response(self.credentials(agent))
@@ -244,10 +273,18 @@ class StatusView(APIView):
         # Nexus is the licensing authority for Nexus-linked accounts: they hold no local ProductLicense row, so the
         # authorised, unrevoked, unexpired NexusLink (verified by Nexus at sign-in/poll) is what proves a linked licence.
         nexus_ok = any(nexus_authorized(request.user, link.nexus_user_id) for link in request.user.nexus_links.filter(revoked_reason='')[:1])
-        result.update(pairing_persisted=bool(agent or pending),
+        # Persisted pairing means the Connector actually received credentials (an agent exists); a browser-side pair
+        # that is still waiting for company verification is NOT pairing.
+        result.update(pairing_persisted=bool(agent), pairing_pending=bool(not agent and pending),
                       license_linked=bool((license and license_allowed(license)) or nexus_ok))
         if not agent and pending:
-            result.update(status='Connecting...', message='Open Tally and the registered company.')
+            enrollment = ConnectorEnrollment.objects.filter(owner=request.user, browser_device=fingerprint(request),
+                                                           consumed_at__isnull=True, expires_at__gt=timezone.now()).first()
+            cached = cache.get(f'claim-reason:{enrollment.enrollment_id}') if enrollment else None
+            reason = (cached or {}).get('message', '') if isinstance(cached, dict) else (cached or '')
+            code = (cached or {}).get('code', '') if isinstance(cached, dict) else ''
+            result.update(status='Company Verification Required' if reason else 'Connecting...',
+                          message=reason or 'Waiting for the Connector to verify the Tally company.', claim_reason=reason, claim_reason_code=code)
         return Response(result)
 
 

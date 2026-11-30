@@ -102,6 +102,9 @@ def revalidate(link, max_age=REVALIDATE_SECONDS, grace=OFFLINE_GRACE_SECONDS):
     if link.revoked_reason or not link.token_enc:
         return False
     cached_ok = bool((link.license or {}).get("authorized")) and not (link.lease_until and link.lease_until < now)
+    if (link.license or {}).get("universal"):  # Universal-mode link: validated through nexus_universal, never legacy Nexus
+        from nexus_universal import session as _uni
+        return _uni.revalidate(link, max_age, grace)
     if not getattr(settings, "NEXUS_ENABLED", False):
         return cached_ok
     if link.last_checked_at and now - link.last_checked_at < timedelta(seconds=max_age):

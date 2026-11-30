@@ -38,7 +38,7 @@ export const getNexusConfig = () => request('/config/', null, 'GET').catch(() =>
 export const detectTallySerial = () => request('/tally/detect/', null, 'GET')
 export const pairConnector = (enrollment_id, proof) => request('/connector/pair/', { enrollment_id, proof })
 export const nexusRegister = values => request('/register/', values)
-export const nexusLogin = async (userId, password, confirmTransfer = false) => saveSession(await request('/login/', { user_id: userId, password, device: device(), ...(confirmTransfer ? { confirm_transfer: true } : {}) }))
+export const nexusLogin = async (userId, password, confirmTransfer = false) => saveSession(await request('/login/', { user_id: userId, password, device: device(), ...(confirmTransfer === true ? { confirm_transfer: true } : confirmTransfer === false ? { confirm_transfer: false } : {}) }))
 export const nexusChangePassword = (ticket, current_password, new_password) => request('/password/change/', { ticket, current_password, new_password })
 export const nexusForgot = identifier => request('/password/forgot/', { identifier })
 export const nexusReset = (token, new_password, identifier = '') => request('/password/reset/', { token, new_password, identifier })

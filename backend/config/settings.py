@@ -25,7 +25,7 @@ INSTALLED_APPS = [
     "django.contrib.admin", "django.contrib.auth", "django.contrib.contenttypes",
     "django.contrib.sessions", "django.contrib.messages", "django.contrib.staticfiles",
     "corsheaders", "rest_framework", "gst_tally", "subscriptions",
-    "superadmin", "nexus_auth",
+    "superadmin", "nexus_auth", "nexus_universal",
 ]
 MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware", "corsheaders.middleware.CorsMiddleware",
@@ -192,3 +192,13 @@ NEXUS_PRODUCT_KEY = env("NEXUS_PRODUCT_KEY", "")
 NEXUS_EVENT_SIGNING_SECRET = env("NEXUS_EVENT_SIGNING_SECRET", "")  # same value as Nexus TALLY_EVENT_SIGNING_SECRET
 NEXUS_EVENTS_PATH = env("NEXUS_EVENTS_PATH", "events/device-transfer/")  # verify against the deployed Nexus before relying on it
 NEXUS_TIMEOUT = int(env("NEXUS_TIMEOUT", "15"))
+
+# --- Nexus UNIVERSAL API (parallel, test-only; legacy NEXUS_* above is untouched) ---
+NEXUS_UNIVERSAL_ENABLED = env_bool("NEXUS_UNIVERSAL_ENABLED", False)
+NEXUS_UNIVERSAL_BASE_URL = env("NEXUS_UNIVERSAL_BASE_URL", "https://saiinfosysmdu.in/api/integrations/v1/")
+NEXUS_UNIVERSAL_PROJECT_CODE = env("NEXUS_UNIVERSAL_PROJECT_CODE", "")
+NEXUS_UNIVERSAL_CLIENT_ID = env("NEXUS_UNIVERSAL_CLIENT_ID", "")
+NEXUS_UNIVERSAL_CLIENT_SECRET = env("NEXUS_UNIVERSAL_CLIENT_SECRET", "")  # backend-only
+# Single-path registration routing: LEGACY (default, production) or UNIVERSAL (controlled test only). Never both.
+NEXUS_INTEGRATION_MODE = env("NEXUS_INTEGRATION_MODE", "LEGACY").strip().upper()
+NEXUS_UNIVERSAL_TIMEOUT =int(env("NEXUS_UNIVERSAL_TIMEOUT", "15"))

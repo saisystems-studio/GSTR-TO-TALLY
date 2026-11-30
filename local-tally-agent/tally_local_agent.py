@@ -2,6 +2,7 @@
 from __future__ import annotations
 import hashlib
 import json
+import re
 import logging
 from logging.handlers import RotatingFileHandler
 import os
@@ -32,14 +33,18 @@ CONFIG_PATH = APP_DIR / 'credentials.dat'
 TALLY_URL = 'http://127.0.0.1:9000'
 API_PREFIX = '/api/gst-tally/local-agent/'
 HEALTH_PORT = 47831
+CONNECTOR_VERSION = '1.1.0'
+PROTOCOL_VERSION = 2   # /health exposes version, protocol and server.origin from this level
 class HealthState(TypedDict):
     paired: bool
     enrollment: Optional[dict[str, str]]   # {'enrollment_id', 'proof'} while waiting to be paired
     tally: Optional[dict[str, Any]]        # last real Tally read: {'reachable': bool, 'serial': str}
     server: Optional[dict[str, Any]]       # backend this Connector reports to: {'origin', 'last_status'}
+    claim: Optional[dict[str, Any]]        # last claim attempt: {'status', 'reason_code'} (never secrets)
 
 
-HEALTH: HealthState = {'paired': False, 'enrollment': None, 'tally': None, 'server': None}   # updated by run(); read by the loopback health server
+LICENSE_CACHE: dict[str, Any] = {}   # last real licence read ('public' without email, 'full' for authenticated use only)
+HEALTH: HealthState = {'paired': False, 'enrollment': None, 'tally': None, 'server': None, 'claim': None}   # updated by run(); read by the loopback health server
 ALLOWED_ORIGINS: set[str] = set()                              # web origins allowed to call the health endpoint
 # Local development pages may read liveness and the real Tally state/serial (display only; registration is still
 # verified server-side). The pairing offer is never given to them unless the origin is also in ALLOWED_ORIGINS.
@@ -86,14 +91,17 @@ class HealthHandler(BaseHTTPRequestHandler):
         origin = self.headers.get('Origin', '')
         allowed = origin in ALLOWED_ORIGINS
         local_only = origin in LOCAL_DEV_ORIGINS and not allowed
-        body: dict[str, Any] = {'app': 'GSTR2TallyConnector', 'running': True, 'paired': bool(HEALTH['paired'])}
+        body: dict[str, Any] = {'app': 'GSTR2TallyConnector', 'running': True, 'paired': bool(HEALTH['paired']),
+                                'version': CONNECTOR_VERSION, 'protocol': PROTOCOL_VERSION}
         if allowed and not HEALTH['paired'] and HEALTH['enrollment']:
             body['enrollment'] = HEALTH['enrollment']
         if allowed and HEALTH['tally'] is not None:
             body['tally'] = HEALTH['tally']   # only the allowed web origin sees it; the serial is never invented here
         elif local_only and HEALTH['tally'] is not None:
             body['tally'] = HEALTH['tally']   # dev origins see the real Tally state/serial, but never the pairing offer
-        if (allowed or local_only) and HEALTH['server'] is not None:
+        if (allowed or local_only) and HEALTH['claim'] is not None:
+            body['claim'] = HEALTH['claim']   # non-sensitive status/reason code of the last enrollment claim
+        if HEALTH['server'] is not None:
             body['server'] = HEALTH['server']   # lets the web app detect a Connector bound to a different backend
         data = json.dumps(body).encode()
         self.send_response(200)
@@ -105,11 +113,32 @@ class HealthHandler(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
 
+def refresh_license(force=False):
+    """Re-read licence info on startup, Tally (re)connection, serial change and every 10 minutes. When Tally is
+    unreachable the last verified read is kept but marked stale, never re-labelled as freshly verified."""
+    now = time.time()
+    last = LICENSE_CACHE.get('at', 0)
+    tally = HEALTH.get('tally') or {}
+    serial_changed = bool(tally.get('serial')) and tally.get('serial') != LICENSE_CACHE.get('serial')
+    reconnected = bool(tally.get('reachable')) and LICENSE_CACHE.get('reachable') is False
+    if tally.get('reachable') is False and LICENSE_CACHE.get('full'):
+        LICENSE_CACHE['public'] = {**LICENSE_CACHE['public'], 'stale': True}
+        LICENSE_CACHE['reachable'] = False
+        return
+    if not (force or not LICENSE_CACHE or serial_changed or reconnected or now - last > 600):
+        return
+    if not tally.get('serial'):
+        return
+    full = read_license_details()
+    LICENSE_CACHE.update(full=full, public={**public_license(full), 'stale': False}, at=now, serial=tally['serial'], reachable=True)
+
+
 def watch_tally(interval=10):
     """Keeps the health endpoint's real Tally state fresh, independent of whether the web server is reachable."""
     def loop():
         while True:
             try:
+                refresh_license()
                 read_tally_identity()   # records the real reachable/serial result in HEALTH['tally']
             except Exception:
                 logging.info('Tally watcher read failed; will retry.')
@@ -229,6 +258,71 @@ def tally_post(body, headers=None):
         return bounded_read(response)
 
 
+GSTIN_RE = re.compile(r'[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]')
+
+
+def company_gstins(company):
+    """Distinct valid GSTINs of a company: older company-level field plus TallyPrime 3.0+ GST registration list entries
+    (GSTREGNUMBER / GSTIN / GSTREGISTRATIONNUMBER anywhere under the company)."""
+    found = []
+    for tag in ('GSTREGISTRATIONNUMBER', 'GSTREGNUMBER', 'GSTIN'):
+        for node in company.iter(tag):
+            value = ''.join((node.text or '').split()).upper()   # Tally may pad/wrap the value
+            if GSTIN_RE.fullmatch(value) and value not in found:
+                found.append(value)
+    return found
+
+
+def _json_gstins(value):
+    """Valid GSTINs anywhere in a Tally JSON object (same rule as the backend json_company_reader)."""
+    found = []
+    if isinstance(value, dict):
+        for child in value.values(): found.extend(_json_gstins(child))
+    elif isinstance(value, list):
+        for child in value: found.extend(_json_gstins(child))
+    else:
+        candidate = ''.join(str(value or '').split()).upper()
+        if GSTIN_RE.fullmatch(candidate) and candidate not in found: found.append(candidate)
+    return list(dict.fromkeys(found))
+
+
+def _json_value(value):
+    return value.get('value') if isinstance(value, dict) and 'value' in value else value
+
+
+def _tally_json_object(company_name, subtype, object_id):
+    body = {'static_variables': [{'name': 'svExportFormat', 'value': 'jsonex'}, {'name': 'svCurrentCompany', 'value': company_name}], 'fetch_list': ['*']}
+    headers = {'Content-Type': 'application/json', 'version': '1', 'tallyrequest': 'Export', 'type': 'Object',
+               'subtype': subtype, 'id': object_id, 'detailed-response': 'Yes'}
+    payload = json.loads(tally_post(json.dumps(body, ensure_ascii=False, separators=(',', ':')).encode(), headers).decode('utf-8-sig', 'replace'))
+    rows = payload.get('tallymessage', []) if isinstance(payload, dict) else []
+    return rows
+
+
+def read_company_gstins_via_json(company_name, state=''):
+    """GST registrations of the named company read the way the server's company verification reads them: TallyPrime keeps
+    the GSTIN on the native TaxUnit object (gstregnumber) and the XML company collection does not return it. Only values
+    Tally returns are used; nothing is guessed. Returns a de-duplicated list of GSTINs ([] if none/unsupported)."""
+    if not company_name:
+        return []
+    found = []
+    try:
+        rows = _tally_json_object(company_name, 'Company', company_name)
+        company = rows[0] if rows else {}
+        found.extend(_json_gstins(company))
+        active_unit = str(_json_value(company.get('exciseunitname')) or '').strip()
+        state = str(_json_value(company.get('statename')) or state or '').strip()
+        for unit in dict.fromkeys(filter(None, (active_unit, f'{state} Registration' if state else '', 'Default Tax Unit'))):
+            try:
+                for row in _tally_json_object(company_name, 'TaxUnit', unit):
+                    found.extend(g for g in _json_gstins(_json_value(row.get('gstregnumber')) or row) if g not in found)
+            except (OSError, ValueError, TypeError, urllib.error.URLError):
+                continue
+    except (OSError, ValueError, TypeError, urllib.error.URLError):
+        logging.info('Company GST registration (JSON) is unavailable.')
+    return list(dict.fromkeys(found))
+
+
 def read_tally_identity(expected_gstin=''):
     result: dict[str, Any] = {'tally_reachable': False, 'company_name': '', 'company_gstin': '', 'tally_serial': ''}
     try:
@@ -236,16 +330,32 @@ def read_tally_identity(expected_gstin=''):
         result['tally_reachable'] = True
         root = ET.fromstring(raw)
         companies = [c for c in root.iter('COMPANY') if c.get('NAME') or c.findtext('NAME')]  # skip the <CMPINFO><COMPANY>n</COMPANY> counter
-        matches = [c for c in companies if (c.findtext('GSTREGISTRATIONNUMBER') or '').strip().upper() == expected_gstin]
+        result['companies_open'] = len(companies)
+        # Only match by GSTIN when one is expected: an empty expected value used to match every company with a blank
+        # legacy GSTIN field and could pick the wrong company during enrollment.
+        matches = [c for c in companies if (c.findtext('GSTREGISTRATIONNUMBER') or '').strip().upper() == expected_gstin] if expected_gstin else []
         company = matches[0] if len(matches) == 1 else companies[0] if len(companies) == 1 else None
+        if company is None and expected_gstin and len(companies) > 1:
+            # Several companies open and the legacy XML field was blank: read each company's registrations (TaxUnit JSON) and
+            # select the one that really holds the expected GSTIN. Nothing is guessed when zero or several match.
+            held = [c for c in companies if expected_gstin in read_company_gstins_via_json((c.get('NAME') or c.findtext('NAME') or '').strip(), (c.findtext('STATENAME') or '').strip())]
+            company = held[0] if len(held) == 1 else None
         # ##SVFromDate/##SVToDate describe the one period TallyPrime has open (Alt+F2); they are identical for
         # every loaded company, so report them even when several companies are open and none can be singled out.
         for source in ([company] if company is not None else companies[:1]):
             result.update(financial_year_from=(source.findtext('FINANCIALYEARFROM') or '').strip(),
                           financial_year_to=(source.findtext('FINANCIALYEARTO') or '').strip())
         if company is not None:
+            gstins = company_gstins(company)
+            if not gstins:   # this TallyPrime build does not return the GSTIN in the XML collection: use the TaxUnit object read
+                gstins = read_company_gstins_via_json((company.get('NAME') or company.findtext('NAME') or '').strip(), (company.findtext('STATENAME') or '').strip())
+            result['gstin_count'] = len(gstins)
+            # Sanitized diagnostics only: counts and tag presence, never the GSTIN, company name or any credential.
+            logging.info('Tally identity: companies=%d gstin_tags_in_xml=%d gstins_found=%d serial_read=%s', len(companies),
+                         sum(1 for _ in company.iter('GSTREGISTRATIONNUMBER')), len(gstins), bool(result.get('tally_serial')))
             result.update(company_name=(company.get('NAME') or company.findtext('NAME') or '').strip(),
-                company_gstin=(company.findtext('GSTREGISTRATIONNUMBER') or '').strip().upper(),
+                # Exactly one registration -> that GSTIN. Several (TallyPrime 3.0+) -> none is guessed; the server reports it.
+                company_gstin=gstins[0] if len(gstins) == 1 else '',
                 company_state=(company.findtext('STATENAME') or '').strip(),
                 financial_year_from=(company.findtext('FINANCIALYEARFROM') or '').strip(),
                 financial_year_to=(company.findtext('FINANCIALYEARTO') or '').strip(),
@@ -259,7 +369,11 @@ def read_tally_identity(expected_gstin=''):
             result['tally_serial'] = (serial.findtext('.//DATA/RESULT') or serial.findtext('.//RESULT') or '').strip()
     except (OSError, ValueError, urllib.error.URLError, ET.ParseError):
         logging.info('Tally identity is unavailable or incomplete.')
-    HEALTH['tally'] = {'reachable': bool(result.get('tally_reachable')), 'serial': str(result.get('tally_serial') or '')}
+    HEALTH['tally'] = {'reachable': bool(result.get('tally_reachable')), 'serial': str(result.get('tally_serial') or ''),
+                       'license': LICENSE_CACHE.get('public'),
+                       # Real values read from TallyPrime, so the app can show Party Details instead of a guess.
+                       'company': str(result.get('company_name') or ''), 'gstin': str(result.get('company_gstin') or ''),
+                       'company_selected': bool(result.get('company_name')), 'companies_open': int(result.get('companies_open') or 0)}
     return result
 
 
@@ -284,6 +398,25 @@ def read_license_meta():
     if admin:
         meta['license_administrator'] = admin
     return meta
+
+
+# TSS validity is NOT exposed by any $$LicenseInfo parameter tested on TallyPrime (TSSExpiry, TSSEndDate, SubscriptionExpiry,
+# RenewalDate... all fail with "Function Execution Failed"). It is never guessed; the status below says so explicitly.
+TSS_UNAVAILABLE_REASON = 'TallyPrime does not expose Tally Software Services validity through its XML/$$LicenseInfo interface.'
+
+
+def read_license_details(read_meta=None):
+    """Structured licence info. Values are only what Tally returned; the TSS date is reported unavailable, never invented."""
+    meta = (read_meta or read_license_meta)()
+    edition = {'TallyPrime Gold': 'Gold', 'TallyPrime Silver': 'Silver'}.get(meta.get('edition', ''), '')
+    return {'edition': edition, 'administrator_email': meta.get('license_administrator', ''),
+            'tss_valid_until': None, 'tss_read_status': 'UNAVAILABLE', 'tss_unavailable_reason': TSS_UNAVAILABLE_REASON,
+            'detected_at': time.strftime('%Y-%m-%dT%H:%M:%S%z')}
+
+
+def public_license(details):
+    """What the unauthenticated loopback health endpoint may show: never the administrator email."""
+    return {k: v for k, v in details.items() if k != 'administrator_email'}
 
 
 def validate_job(job, scope, identity):
@@ -338,9 +471,21 @@ def enroll(origin, config):
             'tally_serial': identity.get('tally_serial', ''), **(read_license_meta() if identity.get('tally_serial') else {})})
     except (urllib.error.URLError, OSError, ValueError):
         logging.info('Discovery report will retry.')
-    status, response = api(origin, API_PREFIX+'enroll/claim/', {
-        'enrollment_id': pending['enrollment_id'], 'poll_secret': pending['poll'],
-        'token': pending['token'], **identity})
+    try:
+        status, response = api(origin, API_PREFIX+'enroll/claim/', {
+            'enrollment_id': pending['enrollment_id'], 'poll_secret': pending['poll'],
+            'token': pending['token'], **identity})
+    except urllib.error.HTTPError as exc:
+        if exc.code == 410:   # enrollment expired on the server: discard it so the next loop creates a fresh one
+            config.pop('enrollment', None)
+            save_private(CONFIG_PATH, config)
+            HEALTH['claim'] = {'status': 410, 'reason_code': 'ENROLLMENT_EXPIRED'}
+            return
+        HEALTH['claim'] = {'status': exc.code, 'reason_code': 'CLAIM_REJECTED'}
+        raise
+    # Record the server's real reason on every attempt (never the proof/token) so the app can show it.
+    HEALTH['claim'] = {'status': status, 'reason_code': str(response.get('reason_code', '')) if status != 200 else '',
+                       'gstin_sent': bool(identity.get('company_gstin')), 'serial_sent': bool(identity.get('tally_serial'))}
     if status == 200:
         config.update(token=pending['token'], scope=response)
         del config['enrollment']

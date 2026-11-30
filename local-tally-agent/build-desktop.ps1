@@ -1,13 +1,13 @@
 param(
     [string]$PythonExe = "python",
-    [Parameter(Mandatory = $true)][string]$WebUrl,     # e.g. https://<host>/gstr2tally/  (the deployed GSTR2Tally site)
+    [string]$Origin = 'https://saiinfosysmdu.in',   # production API origin only; the Desktop UI is bundled locally
     [string]$Version = "1.1.0",
     [string]$InstallerBaseName = "GSTR2TallySetup-TEST",
     [string]$InnoSetupCompiler = ""
 )
 $ErrorActionPreference = 'Stop'
-$web = [Uri]$WebUrl
-if ($web.Scheme -ne 'https' -or $web.UserInfo -or $web.Query -or $web.Fragment) { throw 'WebUrl must be an https URL without credentials, query or fragment.' }
+$web = [Uri]$Origin
+if ($web.Scheme -ne 'https' -or $web.UserInfo -or $web.Query -or $web.Fragment -or $web.AbsolutePath -ne '/') { throw 'Origin must be an https origin without a path.' }
 $origin = $web.GetLeftPart([UriPartial]::Authority)
 if (-not $InnoSetupCompiler) {
     $InnoSetupCompiler = @("$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe", "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe", "$env:ProgramFiles\Inno Setup 6\ISCC.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
@@ -15,7 +15,12 @@ if (-not $InnoSetupCompiler) {
 if (-not $InnoSetupCompiler) { throw 'Inno Setup 6 (ISCC.exe) not found.' }
 # Non-secret configuration only: the web origin the Connector/desktop may talk to. NEVER put Nexus keys here.
 ([ordered]@{ origin = $origin } | ConvertTo-Json) | Set-Content (Join-Path $PSScriptRoot 'release.json') -Encoding UTF8
-([ordered]@{ web_url = $WebUrl } | ConvertTo-Json) | Set-Content (Join-Path $PSScriptRoot 'desktop.json') -Encoding UTF8
+# Desktop edition: build the React UI locally and verify the bundle (no dev backend URL, no hosted UI).
+Push-Location (Join-Path $PSScriptRoot '..\frontend'); npm run build:desktop; $rc = $LASTEXITCODE; Pop-Location
+if ($rc) { throw 'Desktop UI build failed.' }
+$ui = Join-Path $PSScriptRoot 'desktop-ui'
+if (-not (Test-Path (Join-Path $ui 'index.html'))) { throw 'desktop-ui/index.html missing.' }
+if (Select-String -Path (Join-Path $ui 'assets\*.js') -Pattern 'http://127\.0\.0\.1:8000/api' -Quiet) { throw 'A development backend URL is inside the Desktop UI bundle.' }
 $ErrorActionPreference = 'Continue'   # pip writes upgrade notices to stderr
 & $PythonExe -m pip install -r (Join-Path $PSScriptRoot 'requirements-build.txt') pywebview --disable-pip-version-check | Out-Null
 $ErrorActionPreference = 'Stop'
