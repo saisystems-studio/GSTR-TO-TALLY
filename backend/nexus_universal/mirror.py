@@ -95,10 +95,22 @@ def retry_failed(exclude="", limit=50):
     return retried, permanent
 
 
+def _validate(external_id):
+    """Nexus resolves a customer by external id OR serial. Migrated customers may carry either form, so a CUSTOMER_NOT_FOUND on the
+    external id is retried once by the verified Tally serial (the id's suffix). Never guesses a different customer."""
+    try:
+        return client.call("validate_license", {"external_customer_id": external_id})
+    except client.UniversalError as e:
+        serial = external_id.split("-", 1)[1] if external_id.startswith("GSTR-") else ""
+        if e.code == "CUSTOMER_NOT_FOUND" and serial.isdigit():
+            return client.call("validate_license", {"serial_number": serial})
+        raise
+
+
 def refresh_status(reg):
     """Documented status check (Nexus has no approval callback): licenses/validate by external_customer_id."""
     try:
-        d = client.call("validate_license", {"external_customer_id": reg.external_customer_id})
+        d = _validate(reg.external_customer_id)
     except client.UniversalError as e:
         if e.code != "CUSTOMER_NOT_FOUND":
             reg.last_error = f"{e.status} {e.code}"[:200]
