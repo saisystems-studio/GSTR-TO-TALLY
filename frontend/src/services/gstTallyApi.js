@@ -1,10 +1,11 @@
+import { API_ROOT } from './apiRoot.js'
 import { authenticatedFetch } from './authApi'
 import { buildQueryUrl } from '../utils/url'
 
 // Keep API requests same-origin in the browser so Vite proxies them to the
 // Django development server. A build must not accidentally point at a stale
 // localhost port from an environment override.
-const BASE = '/api/gst-tally'
+const BASE = `${API_ROOT}/api/gst-tally`
 // Mirrors authApi.js's own 'gst-session-expired' event -- the subscription
 // enforcement middleware (backend subscriptions/middleware.py) returns this
 // exact {code, detail, expiry_date} shape (HTTP 402) for any blocked GSTR 2
@@ -61,9 +62,9 @@ export const getTallyImportJobStatus = jobId => request(`/tally-import/jobs/${jo
 export const getActiveTallyImportJob = id => request(`/import-batches/${id}/tally-import/active-job/`)
 export const pauseTallyImportJob = jobId => request(`/tally-import/jobs/${jobId}/pause/`, { method: 'POST' })
 export const resumeTallyImportJob = jobId => request(`/tally-import/jobs/${jobId}/resume/`, { method: 'POST' })
-export async function lookupGSTIN(gstin){const response=await authenticatedFetch(`/api/gst/lookup/${encodeURIComponent(gstin)}/`);let body={};try{body=await response.json()}catch{}if(!response.ok){const error=new Error(body.message||'Unable to fetch GST details.');Object.assign(error,body);throw error}return body}
-export async function getGSTLookupStatus(){const response=await authenticatedFetch('/api/gst/lookup/status/');let body={};try{body=await response.json()}catch{}if(!response.ok)throw new Error(body.message||'Unable to check GST lookup status.');return body}
-async function sandboxRequest(path,{params={},...options}={}){const url=buildQueryUrl(`/api/gst/sandbox/${path}/`,params);const response=await authenticatedFetch(url,options);let body={};try{body=await response.json()}catch{}if(!response.ok){const error=new Error(body.message||'Sandbox GST request failed.');Object.assign(error,body);throw error}return body}
+export async function lookupGSTIN(gstin){const response=await authenticatedFetch(`${API_ROOT}/api/gst/lookup/${encodeURIComponent(gstin)}/`);let body={};try{body=await response.json()}catch{}if(!response.ok){const error=new Error(body.message||'Unable to fetch GST details.');Object.assign(error,body);throw error}return body}
+export async function getGSTLookupStatus(){const response=await authenticatedFetch(`${API_ROOT}/api/gst/lookup/status/`);let body={};try{body=await response.json()}catch{}if(!response.ok)throw new Error(body.message||'Unable to check GST lookup status.');return body}
+async function sandboxRequest(path,{params={},...options}={}){const url=buildQueryUrl(`${API_ROOT}/api/gst/sandbox/${path}/`,params);const response=await authenticatedFetch(url,options);let body={};try{body=await response.json()}catch{}if(!response.ok){const error=new Error(body.message||'Sandbox GST request failed.');Object.assign(error,body);throw error}return body}
 export const getSandboxStatus=batchId=>sandboxRequest('status',{params:{batch_id:batchId}})
 export const authenticateSandbox=batchId=>sandboxRequest('authenticate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({batch_id:batchId})})
 export const requestSandboxOTP=(batchId,username)=>sandboxRequest('request-otp',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({batch_id:batchId,username})})

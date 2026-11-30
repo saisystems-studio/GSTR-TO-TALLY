@@ -1,6 +1,7 @@
+import { API_ROOT } from './apiRoot.js'
 import { deviceId, saveSession } from './authApi.js'
 
-const BASE = '/api/nexus'
+const BASE = `${API_ROOT}/api/nexus`
 
 // Browser cannot read a hardware id; the install-scoped id plus UA is the best stable value here.
 const device = () => ({
