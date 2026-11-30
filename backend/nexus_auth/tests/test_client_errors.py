@@ -27,3 +27,15 @@ class ClientErrorTests(SimpleTestCase):
     def test_detail_error_preserves_reason(self):
         error = self.rejection(429, {'detail': 'Request was throttled.', 'code': 'throttled'})
         self.assertEqual(error.message, 'Request was throttled.')
+
+
+class EndpointUrlTests(__import__("django.test", fromlist=["SimpleTestCase"]).SimpleTestCase):
+    def test_device_transfer_events_url_is_exact(self):
+        from django.test import override_settings
+        from nexus_auth import client
+        with override_settings(NEXUS_BASE_URL="https://saitallyexpert.in/nexus/", NEXUS_PRODUCT_ID="gstr2tally"):
+            want = "https://saitallyexpert.in/nexus/api/v1/tally-sl/gstr2tally/events/device-transfer/"
+            for raw in ("events/device-transfer/", "events/device-transfer", "/events/device-transfer/"):
+                self.assertEqual(client.endpoint_url(raw), want)
+        with override_settings(NEXUS_BASE_URL="https://saitallyexpert.in/nexus", NEXUS_PRODUCT_ID="gstr2tally"):
+            self.assertEqual(client.endpoint_url("events/device-transfer/"), want)

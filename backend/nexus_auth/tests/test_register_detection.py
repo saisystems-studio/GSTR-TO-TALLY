@@ -58,12 +58,11 @@ class LiveConnectorTests(LiveServerTestCase):
         with tempfile.TemporaryDirectory() as tmp:
             opened = []
             with mock.patch.object(agent, "CONFIG_PATH", Path(tmp) / "config.dat"), \
-                    mock.patch.object(agent.save_private, "__defaults__", (lambda b: b,)), mock.patch.object(agent, "unprotect", lambda b: b), \
-                    mock.patch.object(agent.webbrowser, "open", lambda url: opened.append(url)):
+                    mock.patch.object(agent.save_private, "__defaults__", (lambda b: b,)), mock.patch.object(agent, "unprotect", lambda b: b):
                 config = {"installation_id": "11111111-2222-4333-8444-555555555555"}
                 agent.enroll(self.live_server_url, config)
-                self.assertTrue(opened and "#connector=" in opened[0])
-                enrollment_id, proof = re.search(r"#connector=([0-9a-f-]{36})\.(.+)$", opened[0]).groups()
+                # The connector no longer opens a browser; the open page pairs via the loopback health endpoint.
+                enrollment_id, proof = config["enrollment"]["enrollment_id"], config["enrollment"]["proof"]
                 status, paired = self.call("POST", "/api/nexus/connector/pair/", {"enrollment_id": enrollment_id, "proof": proof}, FP)
                 self.assertEqual((status, paired.get("paired")), (200, True), paired)
                 agent.enroll(self.live_server_url, config)  # connector reports what it really read from Tally
@@ -105,6 +104,30 @@ class RegisterBehaviourTests(APITestCase):
         self.assertIn("already registered", r.data["detail"])
         self.assertIn("Activate User", r.data["detail"])
         self.assertEqual(call.call_count, 1)  # exactly one create attempt, no retries/duplicates
+
+    def test_serial_is_dynamic_for_new_and_existing_customers(self):
+        """Any detected serial is forwarded verbatim (never a hardcoded one); the client body cannot override it;
+        existing serials get the sign-in path with no private details, new ones are created."""
+        body = {"name": "A", "email": "a@example.com", "contact_number": "9876543210", "tally_serial": "000111222"}
+        for serial in ("100200300", "ABC12345", "987654321", "555000999"):
+            with self.detected(serial), mock.patch("nexus_auth.views.call", return_value={"user_id": serial}) as call:
+                r = self.client.post("/api/nexus/register/", body, format="json")
+            self.assertEqual(r.status_code, 201)
+            self.assertEqual(call.call_args[0][2]["tally_serial"], serial)
+            err = NexusError(409, "account_exists", "exists for owner@private.com")
+            with self.detected(serial), mock.patch("nexus_auth.views.call", side_effect=err):
+                r = self.client.post("/api/nexus/register/", body, format="json")
+            self.assertEqual((r.status_code, r.data["code"]), (409, "account_exists"))
+            self.assertNotIn("private.com", r.data["detail"])
+            self.assertIn("Sign in", r.data["detail"])
+
+    def test_register_blocked_returns_real_reason_not_silence(self):
+        blocked = {"detected": False, "code": "connector_offline", "message": "Connector Offline: start it."}
+        with mock.patch("nexus_auth.views.detected_tally", return_value=blocked), mock.patch("nexus_auth.views.call") as call:
+            r = self.client.post("/api/nexus/register/", {"name": "A", "email": "a@example.com", "contact_number": "9876543210"}, format="json")
+        self.assertEqual((r.status_code, r.data["code"]), (409, "connector_offline"))
+        self.assertIn("Connector Offline", r.data["detail"])
+        call.assert_not_called()
 
     def test_validation_error_passes_through(self):
         err = NexusError(400, "validation_error", "Please correct the highlighted fields.", {"email": ["Enter a valid email address."]})
