@@ -134,34 +134,60 @@ def _reset_identity(d):
     ident = str(d.get("identifier", "")).strip()[:254]
     user_id = str(d.get("user_id") or (ident if ident.isdigit() else "")).strip()
     email = str(d.get("email") or (ident if "@" in ident else "")).strip().lower()
-    if user_id and not email:
-        from nexus_auth.models import NexusLink
-        from .models import UniversalRegistration
-        link = NexusLink.objects.filter(nexus_user_id=user_id).select_related("user").first()
-        reg = UniversalRegistration.objects.filter(external_customer_id=f"GSTR-{user_id}").first()
-        email = ((link.user.email if link else "") or (reg.email if reg else "")).lower()
     return user_id, email
 
 
-def forgot_password(d):
+_EMAIL_RE = __import__("re").compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+
+
+def _validate_identity(d, need_email):
+    """Field errors for the two-field form: User ID (Tally Serial Number) and Registered Email."""
     user_id, email = _reset_identity(d)
+    errors = {}
     if not user_id:
-        return _out("Enter your User ID (from your registration e-mail) together with your e-mail address.", "user_id_required", 400)
+        errors["user_id"] = "Enter your User ID (your Tally Serial Number)."
+    elif not user_id.isdigit():
+        errors["user_id"] = "The User ID is your numeric Tally Serial Number."
+    if need_email and not email:
+        errors["email"] = "Enter the registered email address."
+    elif email and not _EMAIL_RE.match(email):
+        errors["email"] = "Enter a valid email address."
+    return user_id, email, errors
+
+
+def forgot_password(d):
+    user_id, email, errors = _validate_identity(d, need_email=True)
+    if errors:
+        return _out(next(iter(errors.values())), "validation_error", 400, errors=errors)
     try:
-        client.call("forgot_password", {"user_id": user_id, "email": email})
+        r = client.call("forgot_password", {"user_id": user_id, "email": email}) or {}
     except client.UniversalError as e:
+        if e.code == "RATE_LIMITED":
+            return _out("Too many codes were requested. Please try again later.", "resend_limit", 429, retry_after=3600)
         return _error(e)
-    return Response({"detail": "If the details match an account, a reset code has been emailed.", "sent": True})
+    # Nexus answers identically for unknown/mismatched accounts (no enumeration), so the wording stays neutral.
+    return Response({"detail": "If the User ID and email match an account, a 6-digit code has been emailed. It is valid for 10 minutes.",
+                     "sent": True, "retry_after": 60, "expires_in_seconds": r.get("expires_in_seconds", 600), "code_length": r.get("code_length", 6)})
 
 
 def reset_password(d):
-    user_id, _ = _reset_identity(d)
-    if not user_id:
-        return _out("Enter your User ID.", "user_id_required", 400)
+    user_id, email, errors = _validate_identity(d, need_email=False)
+    code = str(d.get("token") or d.get("reset_code") or "").strip()
+    pw = str(d.get("new_password", ""))
+    if not errors and not (code.isdigit() and len(code) == 6):
+        errors["code"] = "Enter the 6-digit code from the email."
+    if not errors and len(pw) < 8:
+        errors["new_password"] = "The new password must be at least 8 characters."
+    if errors:
+        return _out(next(iter(errors.values())), "validation_error", 400, errors=errors)
+    body = {"user_id": user_id, "reset_code": code, "new_password": pw}
+    if email:
+        body["email"] = email
     try:
-        client.call("reset_password", {"user_id": user_id, "reset_code": str(d.get("token") or d.get("reset_code") or "").strip(),
-                                       "new_password": str(d.get("new_password", ""))})
+        client.call("reset_password", body)
     except client.UniversalError as e:
+        if e.code == "RESET_CODE_INVALID":
+            return _out("The code is invalid or has expired. Request a new code.", "reset_code_invalid", 400)
         return _error(e)
     return Response({"detail": "Password reset. Sign in with your new password."})
 
