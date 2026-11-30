@@ -17,7 +17,7 @@ test('destination system neck and base are centered beneath the monitor', () => 
 })
 
 test('destination screen uses the exact Tally Prime image asset', () => {
-  assert.match(source, /src="\/assets\/tally-prime-logo\.png"/)
+  assert.match(source, /\$\{import\.meta\.env\.BASE_URL\}assets\/tally-prime-logo\.png/)
   assert.match(source, /className="t3d-tally-prime-logo"/)
   assert.doesNotMatch(source, /className="t3d-logo-tally"/)
   assert.doesNotMatch(source, /className="t3d-logo-prime"/)

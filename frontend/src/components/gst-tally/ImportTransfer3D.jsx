@@ -133,7 +133,7 @@ export default function ImportTransfer3D({ headline, subline, status = 'ACTIVE' 
             <div className="t3d-monitor-unit">
               <div className="t3d-monitor-body">
                 <div className="t3d-monitor-screen">
-                  <img className="t3d-tally-prime-logo" src="/assets/tally-prime-logo.png" alt="Tally Prime" />
+                  <img className="t3d-tally-prime-logo" src={`${import.meta.env.BASE_URL}assets/tally-prime-logo.png`} alt="Tally Prime" />
                 </div>
               </div>
               <div className="t3d-monitor-neck" />

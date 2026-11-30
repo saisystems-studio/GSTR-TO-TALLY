@@ -195,3 +195,32 @@ class IncompleteAggregateResponseTests(HybridBatchTests):
         self.assertEqual(statuses.count("Write Accepted - Verification Pending"), 1)
         self.assertFalse(any("Unknown" in s for s in statuses))
         self.assertEqual(len(client.written), self.COUNT - 2)   # nothing was sent twice
+
+
+class UncleanChunkDoesNotStopLaterChunksTests(HybridBatchTests):
+    """Regression (Batch #9): one unclean Tally batch response must not leave the later vouchers unprocessed."""
+    def test_later_chunks_are_still_sent_in_batches(self):
+        class FirstChunkUnclean(TimedClient):
+            calls = 0
+            def import_data_batch(self, payload):
+                FirstChunkUnclean.calls += 1
+                if FirstChunkUnclean.calls > 1:
+                    return super().import_data_batch(payload)
+                vouchers = ET.fromstring(payload).findall(".//VOUCHER")
+                self.batch_sizes.append(len(vouchers))
+                for voucher in vouchers[:-1]:
+                    number = voucher.findtext("VOUCHERNUMBER") or ""
+                    self.written.append({"number": number, "type": voucher.get("VCHTYPE"), "reference": voucher.findtext("REFERENCE") or "",
+                                         "party": voucher.findtext("PARTYLEDGERNAME") or "", "master_id": f"m-{number}", "alter_id": "1",
+                                         "guid": f"g-{number}", "taxable_allocations": []})
+                return TallyResponse(created=len(vouchers) - 1, errors=1)
+        FirstChunkUnclean.calls = 0
+        client = FirstChunkUnclean()
+        with override_settings(TALLY_IMPORT_BATCH_SIZE=20):
+            result, _ = self.run_import(client)
+        statuses = {r["invoice_no"]: r["status"] for r in result["results"]}
+        self.assertGreaterEqual(len(client.batch_sizes), 3)                       # later chunks were sent as batches
+        self.assertEqual(sum(1 for s in statuses.values() if s == "Imported"), self.COUNT - 2)  # all but the ineligible voucher and the 1 unconfirmed
+        self.assertEqual(len(statuses), self.COUNT)                               # no voucher left without a result
+        numbers = [w["number"] for w in client.written]
+        self.assertEqual(len(numbers), len(set(numbers)))                         # nothing written twice
