@@ -29,10 +29,11 @@ def apply_result(body, data=None, err=None):
             reg.status, reg.last_error = ("PERMANENT_FAILURE" if permanent else "FAILED"), f"{err.status} {err.code}"[:200]
             reg.next_retry_at = None if permanent else timezone.now() + timedelta(minutes=min(2 ** reg.attempts, 240))
     else:
-        pending = data.get("status") == "PENDING_REVIEW" or data.get("_http_status") == 202
+        pending = data.get("status") in ("PENDING_REVIEW", "PENDING_TALLY_VERIFICATION") or data.get("_http_status") == 202
         reg.status = "PENDING_REVIEW" if pending else "REGISTERED"
         reg.nexus_customer_id = str(data.get("customer_id") or reg.nexus_customer_id)
-        reg.license_type, reg.license_state = data.get("license_type", ""), data.get("license_state", "")
+        reg.license_type, reg.license_state = data.get("license_type", ""), data.get("license_state", "") or (
+            "PENDING_TALLY" if data.get("status") == "PENDING_TALLY_VERIFICATION" else "")
         reg.expires_at = data.get("expires_at") or ""
         reg.last_error = ""
     if err is None or err.code == "CUSTOMER_ALREADY_REGISTERED":

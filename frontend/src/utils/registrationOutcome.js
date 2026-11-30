@@ -3,6 +3,7 @@
 export function registrationOutcome(result = {}) {
   const code = result.code || ''
   const status = result.registration_status || ''
+  if (code === 'tally_verification_pending') return { kind: 'tally', type: 'error', message: result.detail || 'Tally verification is incomplete.', prefillLogin: false }
   if (code === 'pending_admin_approval' || status === 'PENDING_REVIEW') {
     return { kind: 'pending', type: 'info', message: result.message || 'Waiting for Admin Approval.', prefillLogin: false }
   }
