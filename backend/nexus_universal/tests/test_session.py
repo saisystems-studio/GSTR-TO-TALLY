@@ -76,9 +76,10 @@ class UniversalLoginTests(TestCase):
     def test_no_password_change_unless_nexus_requires(self):
         self.assertNotEqual(self.login(ok()).json().get("code"), "password_change_required")
 
-    def test_password_change_required_from_authorize(self):
+    def test_password_change_required_from_authorize_is_never_a_redirect(self):
         r = self.login(ok(device_authorize=client.UniversalError(403, "PASSWORD_CHANGE_REQUIRED", "x")))
-        self.assertEqual(r.json()["code"], "password_change_required")
+        self.assertNotEqual(r.json().get("code"), "password_change_required")
+        self.assertNotIn("ticket", r.json())
 
     def test_transfer_conflict_then_confirm(self):
         r = self.login(ok(device_authorize=client.UniversalError(409, "TRANSFER_CONFIRMATION_REQUIRED", "x")))
