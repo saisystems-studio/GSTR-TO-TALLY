@@ -1,0 +1,6 @@
+{
+  "executionEnvironments": [
+    { "root": "local-tally-agent", "extraPaths": ["backend"] },
+    { "root": "." }
+  ]
+}
