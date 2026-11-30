@@ -16,8 +16,8 @@ from . import client, guard
 
 log = logging.getLogger(__name__)
 TICKET_TTL = 600
-TRANSFER_TEXT = ("Your account is already active on another device. Do you want to continue on this device? "
-                 "The previous device will be logged out.")
+TRANSFER_TEXT = ("Your account is currently active on another device. Would you like to close the previous session "
+                 "and continue on this device?")
 
 
 def _out(detail, code, status, **extra):
