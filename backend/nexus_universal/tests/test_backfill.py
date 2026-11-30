@@ -50,11 +50,11 @@ class UniversalResetTests(TestCase):
         sent = []
         with patch("nexus_auth.views.call") as legacy, patch.object(client, "call", side_effect=lambda op, body, **k: sent.append((op, body)) or {}):
             c = APIClient()
-            self.assertEqual(c.post("/api/nexus/password/forgot/", {"identifier": "776776311"}, format="json").status_code, 200)
-            self.assertEqual(c.post("/api/nexus/password/reset/", {"identifier": "776776311", "token": "123456789", "new_password": "Newpass#123"}, format="json").status_code, 200)
+            self.assertEqual(c.post("/api/nexus/password/forgot/", {"user_id": "776776311", "email": "A@B.co"}, format="json").status_code, 200)
+            self.assertEqual(c.post("/api/nexus/password/reset/", {"user_id": "776776311", "email": "A@B.co", "token": "123456", "new_password": "Newpass#123"}, format="json").status_code, 200)
         legacy.assert_not_called()
         self.assertEqual(sent[0], ("forgot_password", {"user_id": "776776311", "email": "a@b.co"}))
-        self.assertEqual(sent[1], ("reset_password", {"user_id": "776776311", "reset_code": "123456789", "new_password": "Newpass#123"}))
+        self.assertEqual(sent[1], ("reset_password", {"user_id": "776776311", "reset_code": "123456", "new_password": "Newpass#123", "email": "a@b.co"}))
 
     @override_settings(NEXUS_INTEGRATION_MODE="LEGACY")
     def test_legacy_mode_unchanged(self):
@@ -62,3 +62,34 @@ class UniversalResetTests(TestCase):
         with patch("nexus_auth.views.call", return_value={"ok": True}) as legacy:
             APIClient().post("/api/nexus/password/forgot/", {"identifier": "776776311"}, format="json")
         legacy.assert_called()
+
+
+@override_settings(NEXUS_INTEGRATION_MODE="UNIVERSAL")
+class ForgotResetValidationTests(TestCase):
+    def post(self, path, body):
+        from rest_framework.test import APIClient
+        with patch.object(client, "call", return_value={}) as m:
+            return APIClient().post(path, body, format="json"), m
+
+    def test_both_fields_required_and_nothing_sent_when_invalid(self):
+        for body, field in (({}, "user_id"), ({"user_id": "776776311"}, "email"), ({"user_id": "776776311", "email": "bad"}, "email"), ({"user_id": "abc", "email": "a@b.co"}, "user_id")):
+            r, m = self.post("/api/nexus/password/forgot/", body)
+            self.assertEqual((r.status_code, field in r.json()["errors"]), (400, True), body)
+            m.assert_not_called()
+
+    def test_reset_validates_code_and_password_before_calling_nexus(self):
+        base = {"user_id": "776776311", "email": "a@b.co"}
+        r, m = self.post("/api/nexus/password/reset/", {**base, "token": "12", "new_password": "Newpass#123"})
+        self.assertEqual((r.status_code, "code" in r.json()["errors"]), (400, True)); m.assert_not_called()
+        r, m = self.post("/api/nexus/password/reset/", {**base, "token": "123456", "new_password": "short"})
+        self.assertEqual((r.status_code, "new_password" in r.json()["errors"]), (400, True)); m.assert_not_called()
+
+    def test_invalid_expired_code_and_rate_limit_messages(self):
+        from rest_framework.test import APIClient
+        base = {"user_id": "776776311", "email": "a@b.co", "token": "123456", "new_password": "Newpass#123"}
+        with patch.object(client, "call", side_effect=client.UniversalError(400, "RESET_CODE_INVALID", "x")):
+            r = APIClient().post("/api/nexus/password/reset/", base, format="json")
+        self.assertEqual((r.status_code, r.json()["code"]), (400, "reset_code_invalid"))
+        with patch.object(client, "call", side_effect=client.UniversalError(429, "RATE_LIMITED", "x")):
+            r = APIClient().post("/api/nexus/password/forgot/", {"user_id": "776776311", "email": "a@b.co"}, format="json")
+        self.assertEqual((r.status_code, r.json()["code"]), (429, "resend_limit"))

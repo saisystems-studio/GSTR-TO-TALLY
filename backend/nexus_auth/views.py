@@ -284,6 +284,10 @@ class ForgotPasswordView(PublicView):
 
     def post(self, request):
         identifier = str(request.data.get("identifier", "")).strip()[:254]
+        from nexus_universal.routing import is_universal
+        if is_universal():   # UNIVERSAL: two fields, User ID (Tally Serial) + registered email, both validated before anything is sent
+            from nexus_universal import session as _uni
+            return _uni.forgot_password(request.data)
         if not identifier:
             return bad("Enter your registered email address or Tally Serial Number.", "identifier_required", 400)
         blocked = _universal_reset('forgot_password', request.data, identifier)
@@ -318,6 +322,10 @@ class ResetPasswordView(PublicView):
     def post(self, request):
         d = request.data
         identifier = str(d.get("identifier", "")).strip()[:254]
+        from nexus_universal.routing import is_universal
+        if is_universal():
+            from nexus_universal import session as _uni
+            return _uni.reset_password(d)
         if not identifier:
             return bad("Enter your registered email address or Tally Serial Number.", "identifier_required", 400)
         blocked = _universal_reset('reset_password', d, identifier)
