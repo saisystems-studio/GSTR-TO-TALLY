@@ -2813,7 +2813,8 @@ def prepare_master_results(batch, client=None):
         rows = []
         for m in masters:
             if not connected:
-                status, message = "Pending", connection["message"]
+                # The failed verification's own reason, never the Connector's generic status label (e.g. "Ready to Import").
+                status, message = "Pending", verification["message"]
             elif _master_already_exists(
                 m, existing_names, existing_gstins, normalized_existing
             ):
@@ -2907,7 +2908,7 @@ def prepare_master_results(batch, client=None):
             v["status"] in ("Skipped", "Needs Attention") for v in vouchers
         ),
         "message": message,
-        "company_read": connection.get("company_read", {}),
+        "company_read": connection.get("company_read") or verification.get("company_read") or {},
         # Distinct from the top-level "verification" string (the root-cause code,
         # e.g. "MATCHED"/"GSTIN_MISMATCH") -- this is the requested diagnostic block.
         "gstin_verification": {
