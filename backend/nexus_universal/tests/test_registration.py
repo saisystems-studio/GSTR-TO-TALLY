@@ -307,5 +307,5 @@ class TallyDetailsBuildTests(TestCase):
         from nexus_auth.views import tally_details
         t = tally_details({"tally_serial": "776776311", "identity": {"edition": "TallyPrime Silver", "license_administrator": "a@b.co",
                            "tss_status": "Active", "company_name": "ACME", "company_gstin": "33ABCDE1234F1Z5"}})
-        self.assertEqual(t, {"serial": "776776311", "edition": "Silver", "license_admin": "a@b.co", "gstin": "33ABCDE1234F1Z5", "company_name": "ACME", "tss_active": True})
+        self.assertEqual(t, {"serial": "776776311", "edition": "Silver", "license_admin": "a@b.co", "gstin": "33ABCDE1234F1Z5", "company_name": "ACME"})  # IsLicensedMode-style status is never turned into TSS
         self.assertEqual(tally_details({"tally_serial": "776776311", "identity": {}}), {"serial": "776776311"})
