@@ -362,7 +362,7 @@ export default function Login({ onLogin, notice }) {
     notify('Password changed. Please sign in with your new password.'); setLogin(l => ({ ...l, password: '' })); switchMode('login')
   })
   return <main className="auth-page">
-    <ConfirmDialog open={Boolean(transferAsk)} title="Account Already Active on Another System" message={transferAsk?.message} onOk={() => { transferAsk.resolve(true); setTransferAsk(null) }} onCancel={() => { transferAsk.resolve(false); setTransferAsk(null) }} />
+    <ConfirmDialog open={Boolean(transferAsk)} title="Already Active" message={transferAsk?.message} onOk={() => { transferAsk.resolve(true); setTransferAsk(null) }} onCancel={() => { transferAsk.resolve(false); setTransferAsk(null) }} />
     <header className="auth-topbar">
       <div className="auth-topbar-brand"><span className="brand-mark">GT</span><span>GSTR 2 Tally</span></div>
       <div className="auth-topbar-user"><span>Hi, User</span><ChevronDownIcon /></div>
