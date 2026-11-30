@@ -23,8 +23,8 @@ import {
 
 test('return types have one fixed upload format', () => {
   assert.equal(defaultFileFormat('GSTR1'), 'JSON')
-  assert.equal(defaultFileFormat('GSTR2A'), 'CSV')
-  assert.equal(defaultFileFormat('GSTR2B'), 'Excel')
+  assert.equal(defaultFileFormat('GSTR2A'), 'JSON')   // every return type defaults to JSON and accepts all three formats
+  assert.equal(defaultFileFormat('GSTR2B'), 'JSON')
   assert.equal(fileFormatExtension('Excel'), '.xlsx')
 })
 
