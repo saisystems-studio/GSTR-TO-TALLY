@@ -1400,6 +1400,9 @@ class ChangePasswordView(APIView):
             link, token = current_link(request)
             if not link:
                 return Response({"detail": "Your session has ended. Please sign in again.", "code": "session_revoked"}, status=401)
+            from nexus_universal import session as _uni
+            if _uni.is_universal_link(link):   # Universal account: Nexus Universal GSTR001 owns the password
+                return _uni.profile_change_password(link, request.data)
             try:
                 call("POST", "auth/change-password/", {"current_password": current_password, "new_password": new_password}, token)
             except NexusError as exc:

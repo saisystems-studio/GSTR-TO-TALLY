@@ -108,6 +108,7 @@ def login(d, device):
     if NexusLink.objects.filter(nexus_user_id=serial, client_device_id=device_id).exclude(license__has_key="universal").exists():
         return _out("This Tally serial already has a legacy account on this device.", "account_exists", 409)
     lic = _lic(a.get("license") or v.get("license"), a)
+    lic["universal_user_id"] = user_id   # needed by My Profile -> Change Password (Nexus identifies the account by User ID)
     session = service.establish({"user_id": serial, "email": v.get("email", ""), "contact_number": ""}, token, lic, device_id)
     if a.get("revoked_sessions"):
         for link in NexusLink.objects.filter(nexus_user_id=serial).exclude(client_device_id=device_id):
@@ -164,6 +165,21 @@ def reset_password(d):
     except client.UniversalError as e:
         return _error(e)
     return Response({"detail": "Password reset. Sign in with your new password."})
+
+
+def profile_change_password(link, d):
+    """My Profile -> Change Password for a Universal account: changed in Nexus (single authority), never in a local/legacy store."""
+    uid = (link.license or {}).get("universal_user_id", "")
+    if not uid:
+        return _out("Please sign in again to change your password.", "session_revoked", 401)
+    try:
+        client.call("change_password", {"user_id": uid, "current_password": str(d.get("current_password", "")), "new_password": str(d.get("new_password", ""))})
+    except client.UniversalError as e:
+        r = _error(e)
+        if r.status_code == 401:   # wrong current password is a validation problem here, the session itself is fine
+            return _out("Current password is incorrect.", "invalid_credentials", 400)
+        return r
+    return Response({"detail": "Password changed successfully."})
 
 
 def is_universal_link(link):
