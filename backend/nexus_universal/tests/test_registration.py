@@ -223,3 +223,34 @@ class SyncTimestampTests(TestCase):
         self.assertIsNone(UniversalRegistration.objects.get().last_synced_at)
         mirror.apply_result({"external_customer_id": "GSTR-1"}, data={"status": "REGISTERED", "customer_id": 1})
         self.assertIsNotNone(UniversalRegistration.objects.get().last_synced_at)
+
+
+@override_settings(**ON, NEXUS_INTEGRATION_MODE="UNIVERSAL")
+class ValidationRetryTests(TestCase):
+    def setUp(self):
+        _NOT_FOUND.start(); self.addCleanup(_NOT_FOUND.stop); cache.clear()
+
+    def test_bad_name_is_rejected_before_any_record_or_nexus_call(self):
+        with mock.patch("nexus_universal.client.call") as m:
+            r = routing.register_universal({**FORM, "name": "1234"}, "123456789")
+        self.assertEqual((r.status_code, r.data["code"]), (422, "validation_error"))
+        self.assertIn("name", r.data["errors"]); self.assertIn("full name", r.data["detail"])
+        m.assert_not_called(); self.assertEqual(UniversalRegistration.objects.count(), 0)
+
+    def test_422_from_nexus_shows_field_error_and_corrected_form_is_sent(self):
+        err = client.UniversalError(422, "VALIDATION_ERROR", "Validation failed", {"fields": {"contact_number": ["Enter a 10 digit mobile number."]}})
+        with mock.patch("nexus_universal.client.call", side_effect=err):
+            r = routing.register_universal({**FORM, "contact_number": "123"}, "123456789")
+        self.assertEqual((r.status_code, r.data["detail"]), (422, "Enter a 10 digit mobile number."))
+        self.assertEqual(UniversalRegistration.objects.get().status, "PERMANENT_FAILURE")
+        with mock.patch("nexus_universal.client.call", return_value={"status": "REGISTERED", "customer_id": 4, "license_type": "TRIAL", "license_state": "ACTIVE"}) as ok:
+            r2 = routing.register_universal(FORM, "123456789")   # corrected submission, same serial
+        self.assertEqual(r2.status_code, 201); ok.assert_called_once()
+        reg = UniversalRegistration.objects.get()
+        self.assertEqual((reg.status, reg.contact_number), ("REGISTERED", FORM["contact_number"]))
+
+    def test_successful_registration_is_never_reset_by_a_resubmission(self):
+        UniversalRegistration.objects.create(external_customer_id="GSTR-123456789", status="REGISTERED", last_synced_at=timezone.now())
+        with mock.patch("nexus_universal.client.call") as m:
+            routing.register_universal(FORM, "123456789")
+        m.assert_not_called(); self.assertEqual(UniversalRegistration.objects.get().status, "REGISTERED")
