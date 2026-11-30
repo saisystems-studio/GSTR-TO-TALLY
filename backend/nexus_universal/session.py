@@ -127,6 +127,44 @@ def change_password(d):
     return Response({"detail": "Password changed. Sign in again."})
 
 
+def _reset_identity(d):
+    """Nexus contract: forgot {user_id, email}; reset {user_id, reset_code, new_password}. The User ID is the serial for migrated customers
+    or the Nexus-issued ID from the credentials e-mail. The e-mail is taken from the request or, for a known serial, from our own records."""
+    ident = str(d.get("identifier", "")).strip()[:254]
+    user_id = str(d.get("user_id") or (ident if ident.isdigit() else "")).strip()
+    email = str(d.get("email") or (ident if "@" in ident else "")).strip().lower()
+    if user_id and not email:
+        from nexus_auth.models import NexusLink
+        from .models import UniversalRegistration
+        link = NexusLink.objects.filter(nexus_user_id=user_id).select_related("user").first()
+        reg = UniversalRegistration.objects.filter(external_customer_id=f"GSTR-{user_id}").first()
+        email = ((link.user.email if link else "") or (reg.email if reg else "")).lower()
+    return user_id, email
+
+
+def forgot_password(d):
+    user_id, email = _reset_identity(d)
+    if not user_id:
+        return _out("Enter your User ID (from your registration e-mail) together with your e-mail address.", "user_id_required", 400)
+    try:
+        client.call("forgot_password", {"user_id": user_id, "email": email})
+    except client.UniversalError as e:
+        return _error(e)
+    return Response({"detail": "If the details match an account, a reset code has been emailed.", "sent": True})
+
+
+def reset_password(d):
+    user_id, _ = _reset_identity(d)
+    if not user_id:
+        return _out("Enter your User ID.", "user_id_required", 400)
+    try:
+        client.call("reset_password", {"user_id": user_id, "reset_code": str(d.get("token") or d.get("reset_code") or "").strip(),
+                                       "new_password": str(d.get("new_password", ""))})
+    except client.UniversalError as e:
+        return _error(e)
+    return Response({"detail": "Password reset. Sign in with your new password."})
+
+
 def is_universal_link(link):
     return bool(link and (link.license or {}).get("universal"))
 

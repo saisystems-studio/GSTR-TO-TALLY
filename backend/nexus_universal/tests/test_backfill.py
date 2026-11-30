@@ -42,13 +42,19 @@ class ExternalIdReconcileTests(TestCase):
         self.assertEqual(calls[1], {"serial_number": "776776311"})
 
 
-class UniversalResetGuardTests(TestCase):
+class UniversalResetTests(TestCase):
     @override_settings(NEXUS_INTEGRATION_MODE="UNIVERSAL")
-    def test_universal_only_serial_gets_explicit_503_not_a_silent_legacy_call(self):
+    def test_forgot_and_reset_use_universal_contract_not_legacy(self):
         from rest_framework.test import APIClient
-        with patch("nexus_auth.views.call") as legacy:
-            r = APIClient().post("/api/nexus/password/forgot/", {"identifier": "776776311"}, format="json")
-        self.assertEqual((r.status_code, r.data["code"]), (503, "universal_reset_unavailable")); legacy.assert_not_called()
+        UniversalRegistration.objects.create(external_customer_id="GSTR-776776311", email="A@B.co")
+        sent = []
+        with patch("nexus_auth.views.call") as legacy, patch.object(client, "call", side_effect=lambda op, body, **k: sent.append((op, body)) or {}):
+            c = APIClient()
+            self.assertEqual(c.post("/api/nexus/password/forgot/", {"identifier": "776776311"}, format="json").status_code, 200)
+            self.assertEqual(c.post("/api/nexus/password/reset/", {"identifier": "776776311", "token": "123456789", "new_password": "Newpass#123"}, format="json").status_code, 200)
+        legacy.assert_not_called()
+        self.assertEqual(sent[0], ("forgot_password", {"user_id": "776776311", "email": "a@b.co"}))
+        self.assertEqual(sent[1], ("reset_password", {"user_id": "776776311", "reset_code": "123456789", "new_password": "Newpass#123"}))
 
     @override_settings(NEXUS_INTEGRATION_MODE="LEGACY")
     def test_legacy_mode_unchanged(self):
