@@ -1,3 +1,4 @@
+import { derivePairing } from '../utils/pairingState.js'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import Step3Verification from '../components/gst-tally/Step3Verification'
@@ -43,6 +44,7 @@ import { licenseFailureUi } from '../utils/licenseSecurityUi'
 import { getProcessingStage, getProcessingVisualMode, PROCESSING_READY_COMPLETE_MS } from '../utils/processingAnimation'
 import { buildPrepState, canStartImport, companyDetailsReadiness, confirmMastersReadiness, defaultFileFormat, detectFileFormat, fileFormatExtension, filterMastersRows, isTallyConnectionReady, mastersSummaryFromRows, normalizeCompanyVerificationResult, readyBreakdownText, searchMastersRows, shouldAutoStartImport, tallyConnectionErrorMessage, FILE_FORMATS, fileFormatAccept } from '../utils/workflowState'
 import '../styles/gst-tally.css'
+import { appPath, currentPath } from '../utils/routing.js'
 
 const returnTypes = [
   { id: 'GSTR1', title: 'GSTR-1', text: 'Outward supplies' },
@@ -131,7 +133,7 @@ export default function GstTallyImport({ user, onLogout, subscription }) {
   // from location.state) is what lets Step 2 restore correctly on refresh
   // instead of bouncing to Step 1. See the recovery effect below `go`.
   const [screen, setScreen] = useState(() => {
-    const pathname = window.location.pathname
+    const pathname = currentPath()
     if (/\/gst-tally\/vouchers/.test(pathname)) return 'vouchers'
     if (/\/gst-tally\/masters/.test(pathname)) return 'masters'
     if (/\/gst-tally\/import/.test(pathname)) return 'import'
@@ -251,7 +253,7 @@ export default function GstTallyImport({ user, onLogout, subscription }) {
     setPauseAction('')
     setPhase('')
     setDuplicateFileNotice(null)
-    window.history.pushState({}, '', '/gst-tally')
+    window.history.pushState({}, '', appPath('/gst-tally'))
   }
   // `batchId` is only ever passed for 'preview' (see startImport and the
   // recovery effect below) -- every other screen's URL is unchanged, so this
@@ -261,7 +263,7 @@ export default function GstTallyImport({ user, onLogout, subscription }) {
     setScreen(next)
     setAutoStartImport(next === 'import' && state.autoStartImport === true)
     const suffix = next === 'preview' && batchId ? `/${batchId}` : ''
-    window.history.pushState(state, '', `/gst-tally/${next}${suffix}`)
+    window.history.pushState(state, '', appPath(`/gst-tally/${next}${suffix}`))
   }
   const back = () => {
     const index = stepOrder.indexOf(screen)
@@ -395,7 +397,7 @@ export default function GstTallyImport({ user, onLogout, subscription }) {
   // reload, including the Step 6 data needed to avoid a false zero state.
   useEffect(() => {
     if (batch?.id || screen === 'upload') return
-    const id = parseFlowBatchIdFromPath(window.location.pathname) || readLastStoredBatchId()
+    const id = parseFlowBatchIdFromPath(currentPath()) || readLastStoredBatchId()
     if (!id) { resetWorkflow(); return }
     let cancelled = false
       ; (async () => {
@@ -938,7 +940,7 @@ export default function GstTallyImport({ user, onLogout, subscription }) {
 // in a modal when clicked.
 // Enrollment ids already auto-paired in this page session (survives remounts/StrictMode double effects).
 const PAIR_ATTEMPTED = new Set()
-const CONNECTOR_HEALTH_URL = 'http://127.0.0.1:47831/health'
+const CONNECTOR_HEALTH_URL = import.meta.env.VITE_CONNECTOR_HEALTH_URL || 'http://127.0.0.1:47831/health'
 
 // Asks the Connector process itself (loopback only) whether it is running and
 // paired, so a running-but-unpaired Connector is never mistaken for a missing one.
@@ -982,7 +984,7 @@ function TallyConnectionIndicator({ status }) {
   const pairingSaved = Boolean(status?.connected || status?.pairing_persisted)
   const licenseBlocked = Boolean(status && status.license_linked === false && !status.connected)
   const running = state === 'running' || state === 'reconnecting' || state === 'not_paired'
-  const connected = running && pairingSaved && !licenseBlocked
+  const connected = running && pairingSaved && !licenseBlocked && health?.paired !== false   // never 'connected' while the Connector is still unpaired
   const dotState = connected ? 'is-ready' : state === 'missing' || state === 'stopped' ? 'is-offline' : 'is-connecting'
   const pairNow = useCallback(async enrollment => {
     setPairError('')
@@ -1016,7 +1018,25 @@ function TallyConnectionIndicator({ status }) {
     return () => window.removeEventListener('keydown', onKey)
   }, [open])
   const refresh = () => getConnectorStatus().catch(() => {})
-  const handleClick = () => { setOpen(true); refresh() }
+  const [pairStartedAt, setPairStartedAt] = useState(() => Date.now())
+  const [now, setNow] = useState(() => Date.now())
+  const [offline, setOffline] = useState(false)
+  // Bounded polling (3s) only while the popup is open and pairing is unfinished; stops on success or after the timeout.
+  useEffect(() => {
+    if (!open || connected) return undefined
+    const timer = window.setInterval(() => {
+      setNow(Date.now())
+      if (Date.now() - pairStartedAt < 90000) getConnectorStatus().then(() => setOffline(false)).catch(error => setOffline(error?.name === 'TypeError' || /reach|network|offline/i.test(error?.message || '')))
+    }, 3000)
+    return () => window.clearInterval(timer)
+  }, [open, connected, pairStartedAt])
+  const retryPairing = () => {
+    setPairStartedAt(Date.now()); setNow(Date.now()); setPairError('')
+    if (health?.enrollment) pairNow(health.enrollment)
+    refresh()
+  }
+  const pairing = derivePairing({ health, status, pairError: pairError, elapsedMs: now - pairStartedAt, offline, env: { origin: window.location.origin, backendOrigin: import.meta.env.VITE_BACKEND_ORIGIN || '' } })
+  const handleClick = () => { setOpen(true); setPairStartedAt(Date.now()); refresh() }
   return <>
     {toastMsg && <div className="masters-success-toast" role="status" style={{ position: 'fixed', top: 16, right: 16, zIndex: 3000 }}>
       <span className="masters-success-toast-icon" aria-hidden="true">✓</span>
@@ -1030,13 +1050,13 @@ function TallyConnectionIndicator({ status }) {
       <div className="modal tally-connect-modal" role="dialog" aria-modal="true" aria-label="Tally Connection">
         <div className="modal-head"><h2>Tally Connection</h2><button type="button" onClick={() => setOpen(false)} aria-label="Close">×</button></div>
         <ConnectorStatusPanel status={status} state={state} health={health} connected={connected} licenseBlocked={licenseBlocked}
-          pairError={pairError} onPair={() => health?.enrollment && pairNow(health.enrollment)} onRetry={refresh} />
+          pairing={pairing} onPair={retryPairing} onRetry={refresh} />
       </div>
     </div>, document.body)}
   </>
 }
 
-function ConnectorStatusPanel({ status, state, health, connected, licenseBlocked, pairError, onPair, onRetry }) {
+function ConnectorStatusPanel({ status, state, health, connected, licenseBlocked, pairing, onPair, onRetry }) {
   const [downloadStarted, setDownloadStarted] = useState(false)
   const downloadUrl = status?.download_url || '/gstr2tally/downloads/GSTR2TallyConnectorSetup.exe'
   const button = (label, onClick) => <button type="button" className="connector-download-button" onClick={onClick}>{label}</button>
@@ -1067,16 +1087,13 @@ function ConnectorStatusPanel({ status, state, health, connected, licenseBlocked
       {button('Retry', onRetry)}
     </section>
   }
-  if (pairError) {
-    return <section className="connector-required-card" role="alert">
-      <strong>Pairing failed</strong>
-      <p>{pairError}</p>
-      {health?.enrollment ? button('Retry pairing', onPair) : button('Retry', onRetry)}
-    </section>
-  }
-  return <section className="connector-required-card" role="status" aria-live="polite">
-    <strong>Checking Connector…</strong>
-    <p>Pairing with your account.</p>
+  const warn = ['failed', 'action_required', 'timeout', 'connector_missing'].includes(pairing.stage)
+  return <section className="connector-required-card" role={warn ? 'alert' : 'status'} aria-live="polite">
+    <small className="connector-local-state">{pairing.localLabel}</small>
+    <strong>{pairing.title}</strong>
+    {pairing.message && <p>{pairing.message}</p>}
+    {pairing.action === 'retry' && button('Retry', onPair)}
+    {pairing.action === 'signin' && button('Sign in again', () => { window.location.reload() })}
   </section>
 }
 

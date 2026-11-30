@@ -1,18 +1,58 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import LoadingButton from '../common/LoadingButton'
 import DeviceTransferDialog from './DeviceTransferDialog'
-import { step3Ready, step3Rows } from '../../utils/step3Verification'
+import { pairConnectorEnrollment } from '../../services/gstTallyApi'
+import { awaitPairingConfirmed, REASONS } from '../../utils/pairingState'
+import { pairingState, step3Complete, step3Rows } from '../../utils/step3Verification'
+
+const LOCAL_HEALTH_URL = import.meta.env.VITE_CONNECTOR_HEALTH_URL || 'http://127.0.0.1:47831/health'
+// Reads the Connector's loopback health. Polls every 5 s; every response carries a sequence number so a slow older reply can
+// never overwrite a newer one. `refresh()` re-reads immediately (used right after a pairing attempt).
+function useLocalConnector(active) {
+  const [local, setLocal] = useState(null)
+  const seq = useRef(0)
+  const read = useCallback(() => {
+    const mine = ++seq.current
+    return fetch(LOCAL_HEALTH_URL, { cache: 'no-store' }).then(r => r.json()).then(h => { const fresh = h?.app === 'GSTR2TallyConnector' ? h : null; if (mine === seq.current) setLocal(fresh); return fresh }).catch(() => { if (mine === seq.current) setLocal(null); return null })
+  }, [])
+  useEffect(() => {
+    if (!active) return undefined
+    read(); const timer = setInterval(read, 5000)
+    return () => { seq.current += 1; clearInterval(timer) }
+  }, [active, read])
+  return [local, read]
+}
 
 export default function Step3Verification({ companyInfo, companyResult, licenseResult, confirmLoading, confirmDone, confirmError, onSelectGstin, onConfirmMasters, onRetryLicense }) {
   const [visible, setVisible] = useState(true)
   const [transferDismissed, setTransferDismissed] = useState(false)
+  const [local, refreshLocal] = useLocalConnector(Boolean(licenseResult))
+  const [pairBusy, setPairBusy] = useState(false)
+  const [pairError, setPairError] = useState('')
+  const pairing = useRef(false)
+  // One in-flight pairing request at a time. Uses the enrollment the Connector itself offers over loopback (never invented);
+  // the backend binds it to the CURRENT authenticated user and rejects a wrong proof/user. Then re-read health and re-verify.
+  const pairConnector = async () => {
+    const offer = local?.enrollment
+    if (pairing.current || !offer) return
+    pairing.current = true; setPairBusy(true); setPairError('')
+    try {
+      await pairConnectorEnrollment({ enrollmentId: offer.enrollment_id, proof: offer.proof })
+      const outcome = await awaitPairingConfirmed(refreshLocal)   // bounded wait for the Connector's own confirmation (paired:true)
+      if (outcome.paired) onRetryLicense?.()                      // re-verify ONLY after pairing is genuinely confirmed
+      else setPairError(REASONS[outcome.reason]?.[1] || (outcome.reason === 'PAIRING_TIMEOUT' ? 'The Connector did not confirm pairing in time. Retry.' : 'Pairing was not completed.'))
+    } catch (error) {
+      setPairError(error?.message || 'Pairing failed. Retry.')
+    } finally { pairing.current = false; setPairBusy(false) }
+  }
   useEffect(() => { setVisible(true); setTransferDismissed(false) }, [licenseResult, companyResult])
   const needsPick = companyInfo?.error === 'MULTIPLE_COMPANY_GSTINS' && !companyResult
   if (!licenseResult && !needsPick) return null
-  const complete = step3Ready(licenseResult) && companyResult?.company_details_saved === true && companyResult?.company_verified === true
-  const rows = licenseResult ? step3Rows(licenseResult) : []
+  const complete = step3Complete(licenseResult, local) && companyResult?.company_details_saved === true && companyResult?.company_verified === true
+  const rows = licenseResult ? step3Rows(licenseResult, local) : []
   const errors = [...(licenseResult?.errors || [])]
+  if (licenseResult && !pairingState(licenseResult, local).ok) errors.push({ code: 'CONNECTOR_NOT_PAIRED', message: pairingState(licenseResult, local).detail + '. Keep the Connector running, sign in, then Retry Verification.' })
   if (companyResult && !companyResult.company_details_saved) {
     errors.push({ code: 'COMPANY_DETAILS_NOT_SAVED', message: companyResult.message || 'Verify and save company details before continuing.' })
   }
@@ -48,9 +88,12 @@ export default function Step3Verification({ companyInfo, companyResult, licenseR
             </div>
           </section>}
           {confirmError && <section className="step3-issues" role="alert"><div className="step3-issue"><span className="step3-issue-icon" aria-hidden="true">!</span><div className="step3-issue-content"><div className="step3-issue-heading"><strong>Could not continue</strong></div><p>{confirmError}</p></div></div></section>}
+          {pairError && <section className="step3-issues" role="alert"><div className="step3-issue"><span className="step3-issue-icon" aria-hidden="true">!</span><div className="step3-issue-content"><p>{pairError}</p></div></div></section>}
+          {local && local.paired === false && !local.enrollment && <aside className="step3-help"><strong>No pairing offer from the Connector</strong><span>It only offers pairing to its configured web origin. Restart the Connector for this site, then Retry.</span></aside>}
           {showConnectionHelp && <aside className="step3-help"><strong>What to do</strong><span>1. Start TallyPrime</span><span>2. Enable HTTP/ODBC</span><span>3. Open correct company</span><span>4. Retry</span></aside>}
         </>}
         <footer className="step3-footer">
+          {licenseResult && local && local.paired === false && <LoadingButton className="step3-primary" loading={pairBusy} disabled={!local.enrollment} onClick={pairConnector}>Pair Connector</LoadingButton>}
           <button className="step3-secondary" onClick={() => setVisible(false)}>Close</button>
           {!needsPick && !complete && <LoadingButton className="step3-primary" onClick={onRetryLicense}>Retry Verification</LoadingButton>}
           {complete && <LoadingButton className="step3-primary" loading={confirmLoading} disabled={!complete || confirmDone} onClick={onConfirmMasters}>{confirmDone ? 'Confirmed' : confirmError ? 'Retry' : 'Confirm & Continue'}</LoadingButton>}
@@ -77,5 +120,6 @@ const errorTitles = {
   DEVICE_NOT_AUTHORIZED: 'Device Not Authorized',
   TALLY_NOT_CONNECTED: 'Tally Not Connected',
   TALLY_LICENSE_DATA_UNAVAILABLE: 'Tally License Could Not Be Read',
+  CONNECTOR_NOT_PAIRED: 'Connector Not Paired',
   NEXUS_LICENSE_NOT_AUTHORIZED: 'License Not Authorized',
 }

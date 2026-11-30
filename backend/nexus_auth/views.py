@@ -25,7 +25,15 @@ USAGE_DEDUPE_SECONDS = 60
 
 
 class AuthThrottle(AnonRateThrottle):
+    scope = "nexus_auth"   # own bucket: sensitive actions (register/login/password/activation) only
     rate = "30/min"
+
+
+class PollThrottle(AnonRateThrottle):
+    """Read-only status endpoints the Login screen polls (config, Tally detect, connector pairing). They previously shared
+    the 30/min auth bucket and starved register/login with HTTP 429."""
+    scope = "nexus_poll"
+    rate = "120/min"
 
 
 def fail(exc):
@@ -85,11 +93,13 @@ class PublicView(APIView):
 
 
 class ConfigView(PublicView):
+    throttle_classes = [PollThrottle]
     def get(self, request):
         return Response({"enabled": settings.NEXUS_ENABLED, "enforce": settings.NEXUS_ENFORCE, "product": settings.NEXUS_PRODUCT_ID})
 
 
 class DetectSerialView(PublicView):
+    throttle_classes = [PollThrottle]
     def get(self, request):
         result = detected_tally(request)
         result.pop("identity", None)
@@ -106,6 +116,9 @@ class RegisterView(PublicView):
         payload = {"name": str(d.get("name", "")).strip(), "email": str(d.get("email", "")).strip(),
                    "contact_number": str(d.get("contact_number", "")).strip(),
                    "tally_serial": tally["tally_serial"], "product": settings.NEXUS_PRODUCT_ID}
+        from nexus_universal.routing import is_universal, register_universal  # single path: UNIVERSAL mode skips legacy entirely
+        if is_universal():
+            return register_universal(d, tally["tally_serial"])
         try:
             return Response(call("POST", "register/", payload), status=201)
         except NexusError as exc:
@@ -120,6 +133,10 @@ class LoginView(PublicView):
     def post(self, request):
         d = request.data
         device = service.device_block(d)
+        from nexus_universal.routing import is_universal, is_legacy_account
+        if is_universal() and not is_legacy_account(str(d.get("user_id", "")).strip()):  # known legacy customers stay on legacy
+            from nexus_universal import session as _uni
+            return _uni.login(d, device)
         user_id = str(d.get("user_id", "")).strip()
         # First-time enrollment only when the Connector's verified Tally read matches the account being signed in to.
         tally = detected_tally(request)
@@ -151,6 +168,10 @@ class LoginView(PublicView):
 class ChangePasswordView(PublicView):
     def post(self, request):
         d = request.data
+        from nexus_universal.routing import is_universal
+        if is_universal() and isinstance(cache.get(f"nexus-chg:{d.get('ticket', '')}"), dict):  # ticket type, not a global flag, picks the system
+            from nexus_universal import session as _uni
+            return _uni.change_password(d)
         token = cache.get(f"nexus-chg:{d.get('ticket', '')}")
         if not token:
             return bad("This request expired. Sign in again.", "invalid_ticket")
@@ -283,6 +304,9 @@ class SessionView(APIView):
         link, token = current_link(request)
         if not link:
             return bad("Not a Nexus session.", "nexus_required", 401)
+        from nexus_universal import session as _uni
+        if _uni.is_universal_link(link):
+            return _uni.session_response(link)
         try:
             nexus = call("GET", "session/", token=token)
         except NexusError as exc:
@@ -310,6 +334,9 @@ class RefreshNexusTokenView(APIView):
         link, token = current_link(request)
         if not link:
             return bad("Not a Nexus session.", "nexus_required", 401)
+        from nexus_universal import session as _uni
+        if _uni.is_universal_link(link):
+            return Response({"refreshed": True})  # Universal sessions have no token rotation (contract: no TTL)
         try:
             new = call("POST", "auth/refresh/", token=token)
         except NexusError as exc:
@@ -326,6 +353,9 @@ class LicenseView(APIView):
         link, token = current_link(request)
         if not link:
             return bad("Not a Nexus session.", "nexus_required", 401)
+        from nexus_universal import session as _uni
+        if _uni.is_universal_link(link):
+            return Response(link.license) if _uni.revalidate(link, max_age=0) else bad("Your session has ended. Please sign in again.", "session_revoked", 401)
         try:
             lic = call("GET", "license/status/", token=token)
         except NexusError as exc:
@@ -378,6 +408,9 @@ class UsageOpenView(APIView):
         key = f"nexus-open:{link.pk}"
         if not cache.add(key, 1, USAGE_DEDUPE_SECONDS):
             return Response({"recorded": False})
+        from nexus_universal import session as _uni
+        if _uni.is_universal_link(link):
+            return _uni.usage_open(link)
         try:
             return Response(call("POST", "usage/open/", {"app_version": str(request.data.get("app_version", ""))[:32]}, token))
         except NexusError as exc:
@@ -390,6 +423,10 @@ class UsageOpenView(APIView):
 class LogoutView(APIView):
     def post(self, request):
         link, token = current_link(request)
+        from nexus_universal import session as _uni
+        if link and _uni.is_universal_link(link):
+            _uni.logout(link)
+            return Response(status=204)
         if link and token:
             try:
                 call("POST", "auth/logout/", token=token)
@@ -400,6 +437,7 @@ class LogoutView(APIView):
 
 
 class ConnectorPairView(PublicView):
+    throttle_classes = [PollThrottle]
     """Browser proves it holds the enrollment proof shown to it by the connector, binding
     this browser to that enrollment BEFORE any account exists."""
 

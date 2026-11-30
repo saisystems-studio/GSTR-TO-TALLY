@@ -4,10 +4,13 @@ import LoadingButton from '../components/common/LoadingButton.jsx'
 import { clearSession, loginAccount, registerAccount, requestPasswordResetCode, resetPasswordWithCode } from '../services/authApi.js'
 import { normalizeContactNumber, normalizeLoginIdentifier, validateLogin, validatePasswordReset, validateRegistration } from '../utils/authForms.js'
 import * as nexus from '../services/nexusApi.js'
+import { registrationOutcome } from '../utils/registrationOutcome.js'
+import ConfirmDialog from '../components/common/ConfirmDialog.jsx'
+import { classifyLocalHealth } from '../utils/connectorHealth.js'
 import '../styles/gst-tally.css'
 
 // The Connector answers on loopback only to the configured web origin (local dev origins or the HTTPS site).
-const CONNECTOR_HEALTH_URL = 'http://127.0.0.1:47831/health'
+const CONNECTOR_HEALTH_URL = import.meta.env.VITE_CONNECTOR_HEALTH_URL || 'http://127.0.0.1:47831/health'
 // Public static installer (no login needed); same path the import page uses.
 const CONNECTOR_DOWNLOAD_URL = '/gstr2tally/downloads/GSTR2TallyConnectorSetup.exe'
 async function probeConnector() {
@@ -57,13 +60,18 @@ async function runDetection() {
   return { ...result, connector_running: Boolean(health?.running) || blocked || knownToServer }
 }
 async function detectWithHealth(health, blocked = false) {
+  let pairFailure = ''
   if (health?.enrollment?.enrollment_id && health.enrollment.proof) {
     // Running but not yet linked to this browser: link it (same pairing call as the #connector= link) so the server
     // can attribute the Connector's verified Tally serial to this registration page.
     const id = health.enrollment.enrollment_id
     if (!pairAttempted.has(id)) {
       pairAttempted.add(id)
-      try { await nexus.pairConnector(id, health.enrollment.proof) } catch (error) { if (noteThrottle(error)) return throttledResult() }
+      try { await nexus.pairConnector(id, health.enrollment.proof) } catch (error) {
+        if (noteThrottle(error)) return throttledResult()
+        pairAttempted.delete(id)   // a failed pairing must be retryable on the next Retry, never a permanent dead end
+        pairFailure = error.message || 'Connector pairing failed.'
+      }
     }
   }
   let result
@@ -79,18 +87,9 @@ async function detectWithHealth(health, blocked = false) {
     return { ...result, code: 'connector_offline', message: 'Connector Offline: nothing is listening on this PC. Start the GSTR2Tally Connector (or install it) and retry.' }
   }
   // Health succeeded: never report the Connector as not running. Use what it actually read from TallyPrime.
-  const local = health.tally
-  if (local && !local.reachable) return { detected: false, code: 'tally_not_running', message: 'TallyPrime Not Connected. Open TallyPrime with a company and retry.' }
-  if (local && local.reachable && !local.serial) return { detected: false, code: 'tally_license_unavailable', message: 'TallyPrime is connected but does not expose a license serial number (Educational Mode or not activated). Activate it and retry.' }
-  const srv = health.server
-  if (local?.serial && srv?.origin) {
-    const here = window.location.origin
-    const localWeb = /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(here)
-    const connectorLocal = /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(srv.origin)
-    if (localWeb !== connectorLocal) return { detected: false, code: 'backend_mismatch', tally_serial: local.serial, message: `Backend Mismatch: the installed Connector reports to ${srv.origin}, but this page uses ${localWeb ? 'the local' : 'the production'} backend. Run the Connector in ${localWeb ? 'developer mode (GSTR_CONNECTOR_DEV_ORIGIN=http://127.0.0.1:8000)' : 'production mode'} and retry.` }
-    if (typeof srv.last_status === 'number') return { detected: false, code: 'connector_server_error', tally_serial: local.serial, message: `The Connector cannot register with ${srv.origin} (HTTP ${srv.last_status}). Update the Connector to the latest version or check the server configuration.` }
-  }
-  if (local?.serial) return { detected: false, code: 'awaiting_server', tally_serial: local.serial, message: 'Serial read from TallyPrime by the Connector. Waiting for the server to verify it…' }
+  const classified = classifyLocalHealth(health, { origin: window.location.origin, backendOrigin: import.meta.env.VITE_BACKEND_ORIGIN || '' })
+  if (classified) return classified
+  if (pairFailure) return { ...result, code: 'pairing_failed', message: `Connector Pairing: ${pairFailure} Click Retry, or restart the Connector.` }
   return { ...result, code: 'connector_waiting', message: 'The Connector is running. Waiting for it to read TallyPrime…' }
 }
 
@@ -131,6 +130,8 @@ export default function Login({ onLogin, notice }) {
   const [errors, setErrors] = useState({})
   const [toast, setToast] = useState(null)
   const [busy, setBusy] = useState(false)
+  const [transferAsk, setTransferAsk] = useState(null)   // { message, resolve } while the device-transfer dialog is open
+  const askTransfer = message => new Promise(resolve => setTransferAsk({ message, resolve }))
   const [forgotStep, setForgotStep] = useState('email')
   const [forgotEmail, setForgotEmail] = useState('')
   const [resetForm, setResetForm] = useState({ code: '', new_password: '', confirm_password: '' })
@@ -229,9 +230,11 @@ export default function Login({ onLogin, notice }) {
     try {
       if (nexusOn) {
         const result = await nexus.nexusRegister({ name: register.full_name.trim(), email: register.email.trim(), contact_number: register.contact_number })
-        setLogin(current => ({ ...current, identifier: result.user_id || tally.tally_serial, password: '' }))
+        const outcome = registrationOutcome(result)
+        if (outcome.prefillLogin) setLogin(current => ({ ...current, identifier: result.user_id || tally.tally_serial, password: '' }))
         setRegister(initialRegister)
-        const mailFailed = Boolean(result.welcome_email) && result.welcome_email !== 'submitted'
+        if (outcome.kind !== 'registered') { notify(outcome.message, outcome.type); switchMode('login'); return }
+        const mailFailed = outcome.mailFailed
         const sentTo = result.email_sent_to ? ` (${result.email_sent_to})` : ''
         notify(mailFailed ? `Account created, but the credentials email${sentTo} could not be sent. Use Forgot Password on the sign-in page, or contact support.` : (result.message || `Registered. Check your email${sentTo} for your temporary password.`), mailFailed ? 'error' : 'success')
         switchMode('login')
@@ -274,7 +277,11 @@ export default function Login({ onLogin, notice }) {
         try { session = await nexus.nexusLogin(login.identifier.trim(), login.password) } catch (error) {
           if (error.code !== 'device_conflict') throw error
           // OK revokes the previous device through Nexus; Cancel leaves it active.
-          if (!window.confirm(error.message)) { notify('Sign-in cancelled. Your other device remains active.', 'info'); return }
+          const agreed = await askTransfer(error.message)
+          if (!agreed) {
+            if (error.mode === 'universal') await nexus.nexusLogin(login.identifier.trim(), login.password, false).catch(() => {})  // tell Nexus: confirm_transfer=false
+            notify('Sign-in cancelled. Your other device remains active.', 'info'); return
+          }
           session = await nexus.nexusLogin(login.identifier.trim(), login.password, true)
         }
       } else session = await loginAccount(normalizeLoginIdentifier(login.identifier), login.password)
@@ -349,10 +356,13 @@ export default function Login({ onLogin, notice }) {
     try { await fn() } catch (error) { notify(error.message || 'Request failed.', 'error') } finally { setBusy(false) }
   }
   const submitChangePw = run(async () => {
+    if (pwChange.new_password.length < 8) throw new Error('New password must be at least 8 characters.')
+    if (pwChange.new_password !== (pwChange.confirm_password || '')) throw new Error('Passwords do not match.')
     await nexus.nexusChangePassword(pwChange.ticket, pwChange.current_password, pwChange.new_password)
     notify('Password changed. Please sign in with your new password.'); setLogin(l => ({ ...l, password: '' })); switchMode('login')
   })
   return <main className="auth-page">
+    <ConfirmDialog open={Boolean(transferAsk)} title="Account Already Active on Another System" message={transferAsk?.message} onOk={() => { transferAsk.resolve(true); setTransferAsk(null) }} onCancel={() => { transferAsk.resolve(false); setTransferAsk(null) }} />
     <header className="auth-topbar">
       <div className="auth-topbar-brand"><span className="brand-mark">GT</span><span>GSTR 2 Tally</span></div>
       <div className="auth-topbar-user"><span>Hi, User</span><ChevronDownIcon /></div>
@@ -398,13 +408,14 @@ export default function Login({ onLogin, notice }) {
             <Field label="Email" error={errors.email} icon={<MailIcon />}><input name="email" type="email" placeholder="Enter email address" value={register.email} onChange={updateRegister} autoComplete="email" /></Field>
             <Field label="Contact Number" error={errors.contact_number || errors.phone_number} icon={<PhoneIcon />}><input name="contact_number" inputMode="numeric" placeholder="Enter 10 digit mobile number" maxLength={10} value={register.contact_number} onChange={updateRegister} autoComplete="tel" /></Field>
             {nexusOn && <Field label="Tally Serial Number (User ID)" error={!tally.detected ? tally.message : ''}>
-              <input value={tally.detected ? (tally.tally_serial || '') : ''} readOnly placeholder="Detected automatically from TallyPrime" />
+              <input value={tally.detected || tally.code === 'awaiting_server' ? (tally.tally_serial || '') : ''} readOnly placeholder="Detected automatically from TallyPrime" />
               {tally.detected && <p className="serial-verified" role="status"><span aria-hidden="true">✓</span> Tally Serial Verified</p>}
+              {!tally.detected && tally.code === 'awaiting_server' && <p className="serial-local" role="status">Detected locally. Not yet verified by the server.</p>}
             </Field>}
             {nexusOn && !tally.detected && <p className="auth-switch serial-actions">
               <button type="button" onClick={detectSerial} disabled={cooldown > 0}>{cooldown > 0 ? `Retry in ${cooldown}s` : 'Retry'}</button>
               {/* Download is offered only when the Connector itself is not answering; a running Connector is never re-downloaded. */}
-              {!tally.connector_running && <a className="serial-download" href={CONNECTOR_DOWNLOAD_URL} download onClick={() => setInstallStarted(true)}>Download &amp; Install Connector</a>}
+              {!tally.connector_running && !import.meta.env.VITE_BACKEND_ORIGIN && <a className="serial-download" href={CONNECTOR_DOWNLOAD_URL} download onClick={() => setInstallStarted(true)}>Download &amp; Install Connector</a>}
               {!tally.connector_running && installStarted && <span className="serial-install-hint">Run the installer, then keep this page open — it will detect TallyPrime automatically.</span>}
             </p>}
             {!nexusOn && <PasswordField label="Password" name="password" value={register.password} visible={showPassword} onVisible={() => setShowPassword(value => !value)} onChange={updateRegister} error={errors.password} autoComplete="new-password" icon={<LockIcon />} />}
@@ -412,6 +423,7 @@ export default function Login({ onLogin, notice }) {
             <LoadingButton className="wide-button auth-gradient-button" loading={busy} disabled={nexusOn && !tally.detected} type="submit">
               {busy ? <span>Creating account…</span> : <><span>Create Account</span><ArrowRightIcon /></>}
             </LoadingButton>
+            {nexusOn && !tally.detected && <p className="auth-switch" role="alert" data-testid="create-disabled-reason">Create Account is unavailable: {tally.message || 'waiting for the Connector to verify your Tally serial.'}</p>}
             <p className="auth-switch">Already have an account? <button type="button" onClick={() => switchMode('login')}>Login here</button></p>
           </form>}
 
@@ -419,6 +431,7 @@ export default function Login({ onLogin, notice }) {
             <h2 className="auth-card-title">Set a New Password</h2>
             <p className="auth-card-subtitle">Replace your temporary password to continue.</p>
             <Field label="New Password"><input type="password" value={pwChange.new_password} onChange={e => setPwChange({ ...pwChange, new_password: e.target.value })} autoComplete="new-password" /></Field>
+            <Field label="Confirm New Password" error={pwChange.confirm_password && pwChange.confirm_password !== pwChange.new_password ? 'Passwords do not match.' : ''}><input type="password" value={pwChange.confirm_password || ''} onChange={e => setPwChange({ ...pwChange, confirm_password: e.target.value })} autoComplete="new-password" /></Field>
             <LoadingButton className="wide-button" loading={busy} type="submit">Change Password</LoadingButton>
           </form>}
 

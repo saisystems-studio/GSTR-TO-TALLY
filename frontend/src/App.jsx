@@ -7,9 +7,10 @@ import SuperAdminApp from './superadmin/SuperAdminApp.jsx'
 import { authenticatedFetch, clearSession, signOut, validateSession } from './services/authApi.js'
 import { getMySubscription } from './services/subscriptionApi.js'
 import { pairConnectorEnrollment } from './services/gstTallyApi.js'
+import { appPath, currentPath } from './utils/routing.js'
 
 export default function App() {
-  return window.location.pathname.startsWith('/superadmin') ? <SuperAdminApp /> : <CustomerApp />
+  return currentPath().startsWith('/superadmin') ? <SuperAdminApp /> : <CustomerApp />
 }
 
 function CustomerApp() {
@@ -25,19 +26,19 @@ function CustomerApp() {
 
   useEffect(() => {
     let cancelled = false
-    const isProtectedRoute = /^\/gst-tally(?:\/.*)?$/.test(window.location.pathname)
+    const isProtectedRoute = /^\/gst-tally(?:\/.*)?$/.test(currentPath())
     const sessionExpired = event => {
       if (cancelled) return
       const message = event?.detail?.message
       if (message) setLoginNotice(message)
       setAuthState({ status: 'anonymous', user: null })
-      if (isProtectedRoute) window.history.replaceState({}, '', '/login')
+      if (isProtectedRoute) window.history.replaceState({}, '', appPath('/login'))
     }
 
     const fallbackTimer = window.setTimeout(() => {
       if (cancelled) return
       setAuthState({ status: 'anonymous', user: null })
-      if (isProtectedRoute) window.history.replaceState({}, '', '/login')
+      if (isProtectedRoute) window.history.replaceState({}, '', appPath('/login'))
     }, 8000)
 
     window.addEventListener('gst-session-expired', sessionExpired)
@@ -49,17 +50,17 @@ function CustomerApp() {
       if (user) {
         // Keep the #connector=<id>.<proof> pairing hash: the connector's link must survive this redirect so the
         // browser can pair (previously it was dropped here, so registration always said "Connector not running").
-        if (!/^\/gst-tally(?:\/.*)?$/.test(window.location.pathname)) {
-          window.history.replaceState({}, '', '/gst-tally' + window.location.hash)
+        if (!/^\/gst-tally(?:\/.*)?$/.test(currentPath())) {
+          window.history.replaceState({}, '', appPath('/gst-tally') + window.location.hash)
         }
       } else {
-        window.history.replaceState({}, '', '/login' + window.location.hash)
+        window.history.replaceState({}, '', appPath('/login') + window.location.hash)
       }
     }).catch(() => {
       if (cancelled) return
       clearSession()
       setAuthState({ status: 'anonymous', user: null })
-      if (isProtectedRoute) window.history.replaceState({}, '', '/login')
+      if (isProtectedRoute) window.history.replaceState({}, '', appPath('/login'))
     }).finally(() => {
       if (!cancelled) window.clearTimeout(fallbackTimer)
     })
@@ -118,15 +119,15 @@ function CustomerApp() {
     setLoginNotice('')
     setSubscription(null)
     setAuthState({ status: 'authenticated', user: user || null })
-    if (window.location.pathname !== '/gst-tally') {
-      window.history.pushState({}, '', '/gst-tally')
+    if (currentPath() !== '/gst-tally') {
+      window.history.pushState({}, '', appPath('/gst-tally'))
     }
   }
   const logout = async () => {
     await signOut()
     setAuthState({ status: 'anonymous', user: null })
     setSubscription(null)
-    window.history.pushState({}, '', '/login')
+    window.history.pushState({}, '', appPath('/login'))
   }
 
   if (authState.status === 'loading') {

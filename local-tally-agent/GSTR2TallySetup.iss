@@ -17,6 +17,9 @@ AppPublisher=Sai Infosys
 DefaultDirName={autopf}\GSTR2Tally
 DefaultGroupName=GSTR2Tally
 DisableProgramGroupPage=yes
+DisableWelcomePage=yes
+DisableReadyPage=yes
+UsePreviousAppDir=yes
 PrivilegesRequired=admin
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
@@ -28,18 +31,19 @@ UninstallDisplayName={#MyAppName}
 CloseApplications=yes
 
 [Files]
-Source: "dist\GSTR2Tally\*"; DestDir: "{app}"; Flags: recursesubdirs ignoreversion
+Source: "prereq\MicrosoftEdgeWebview2Setup.exe"; DestDir: "{tmp}"; Flags: deleteafterinstall
+Source: "dist\GSTR2Tally\*"; DestDir: "{app}"; Excludes: "ui,ui\*,Connector,Connector\*,release.json"; Flags: recursesubdirs ignoreversion
 Source: "dist\GSTR2TallyConnector\*"; DestDir: "{app}\Connector"; Flags: recursesubdirs ignoreversion
 Source: "release.json"; DestDir: "{app}"; Flags: ignoreversion
 Source: "release.json"; DestDir: "{app}\Connector"; Flags: ignoreversion
-Source: "desktop.json"; DestDir: "{app}"; Flags: ignoreversion onlyifdoesntexist
+Source: "desktop-ui\*"; DestDir: "{app}\ui"; Flags: recursesubdirs ignoreversion
 
 [Icons]
 Name: "{autodesktop}\GSTR2Tally"; Filename: "{app}\{#DesktopExe}"
 Name: "{autoprograms}\GSTR2Tally\GSTR2Tally"; Filename: "{app}\{#DesktopExe}"
 Name: "{autoprograms}\GSTR2Tally\Uninstall GSTR2Tally"; Filename: "{uninstallexe}"
 ; Connector auto-starts for every Windows user at sign-in (single instance by named mutex).
-Name: "{commonstartup}\GSTR2Tally Connector"; Filename: "{app}\Connector\{#ConnectorExe}"
+Name: "{commonstartup}\GSTR2Tally Desktop Connector"; Filename: "{app}\Connector\{#ConnectorExe}"
 
 [Run]
 Filename: "{app}\Connector\{#ConnectorExe}"; Flags: nowait runasoriginaluser
@@ -49,12 +53,20 @@ Filename: "{app}\{#DesktopExe}"; Description: "Launch GSTR2Tally"; Flags: nowait
 var
   RemoveUserData: Boolean;
 
-procedure StopApps();
+{ Stops only the process whose executable path is exactly this installation's file; never another installation's Connector. }
+procedure StopOwnProcess(ProcName, ExePath: String);
 var
   Rc: Integer;
+  Q: String;
 begin
-  Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM {#DesktopExe}', '', SW_HIDE, ewWaitUntilTerminated, Rc);
-  Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM {#ConnectorExe}', '', SW_HIDE, ewWaitUntilTerminated, Rc);
+  Q := '$p=''' + ExePath + '''; Get-CimInstance Win32_Process -Filter "Name=''' + ProcName + '''" | Where-Object { $_.ExecutablePath -eq $p } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }';
+  Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'), '-NoProfile -NonInteractive -WindowStyle Hidden -Command "' + Q + '"', '', SW_HIDE, ewWaitUntilTerminated, Rc);
+end;
+
+procedure StopApps();
+begin
+  StopOwnProcess('{#DesktopExe}', ExpandConstant('{app}\{#DesktopExe}'));
+  StopOwnProcess('{#ConnectorExe}', ExpandConstant('{app}\Connector\{#ConnectorExe}'));
 end;
 
 function WebView2Installed(): Boolean;
@@ -67,19 +79,38 @@ begin
   Result := Result and (V <> '') and (V <> '0.0.0.0');
 end;
 
-function InitializeSetup(): Boolean;
+procedure InstallWebView2();
+var
+  Rc: Integer;
 begin
-  Result := True;
-  if not WebView2Installed() then
-    if MsgBox('GSTR2Tally needs the Microsoft Edge WebView2 Runtime, which was not found on this PC.' + #13#10 +
-              'Install it from https://go.microsoft.com/fwlink/p/?LinkId=2124703 and run this setup again.' + #13#10#13#10 +
-              'Continue anyway?', mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDNO then
-      Result := False;
+  if WebView2Installed() then Exit;
+  { Microsoft's signed Evergreen bootstrapper (internet needed once); silent; this setup is already elevated. }
+  if (not Exec(ExpandConstant('{tmp}\MicrosoftEdgeWebview2Setup.exe'), '/silent /install', '', SW_HIDE, ewWaitUntilTerminated, Rc)) or (not WebView2Installed()) then
+  begin
+    MsgBox('GSTR2Tally could not install the Microsoft WebView2 runtime it needs (an internet connection is required).' + #13#10 +
+           'Connect to the internet and run GSTR2Tally Setup again.', mbError, MB_OK);
+    RaiseException('WebView2 prerequisite failed');
+  end;
+end;
+
+procedure InitializeWizard();
+begin
+  WizardForm.Caption := 'GSTR2Tally Setup';
+  WizardForm.SelectDirLabel.Caption := 'Install GSTR2Tally on your computer.';
+  WizardForm.SelectDirBrowseLabel.Caption := 'Installation Location: click Install to continue, or Browse to choose another folder.';
+end;
+
+procedure CurPageChanged(CurPageID: Integer);
+begin
+  if CurPageID = wpSelectDir then WizardForm.NextButton.Caption := 'Install';
+  if CurPageID = wpInstalling then WizardForm.StatusLabel.Caption := 'Installing GSTR2Tally, please wait...';
+  if CurPageID = wpFinished then WizardForm.FinishedHeadingLabel.Caption := 'GSTR2Tally Installed Successfully';
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
   if CurStep = ssInstall then StopApps();
+  if CurStep = ssPostInstall then InstallWebView2();
 end;
 
 function InitializeUninstall(): Boolean;
@@ -87,7 +118,7 @@ begin
   Result := True;
   StopApps();
   RemoveUserData := (not UninstallSilent) and
-    (MsgBox('Also remove saved GSTR2Tally data (sign-in cache and Connector pairing)?' + #13#10 +
+    (MsgBox('Also remove saved GSTR2Tally data (sign-in cache; Connector pairing is shared and kept)?' + #13#10 +
             'Choose No to keep it for a reinstall.', mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES);
 end;
 
@@ -96,6 +127,5 @@ begin
   if (CurUninstallStep = usPostUninstall) and RemoveUserData then
   begin
     DelTree(ExpandConstant('{localappdata}\GSTR2Tally'), True, True, True);
-    DelTree(ExpandConstant('{localappdata}\GSTR2TallyConnector'), True, True, True);
   end;
 end;
