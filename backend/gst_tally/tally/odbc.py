@@ -326,7 +326,10 @@ def verify_tally_company(source_gstin, status, source_company=None):
     name_match = bool(normalized_uploaded_name and normalized_tally_name and normalized_uploaded_name == normalized_tally_name)
     gstin_status = "UNREADABLE" if not tally else "MATCH" if source and tally == source else "MISMATCH"
     gstin_match = None if gstin_status == "UNREADABLE" else gstin_status == "MATCH"
-    connected = bool(status.get("read_connected", status.get("odbc_connected")) and status.get("company_detected"))
+    # The Connector snapshot (production, TALLY_LOCAL_AGENT_REQUIRED) reports `company_open`, not the direct-read `company_detected`.
+    # Both mean "a company is open and readable"; ignoring company_open made a GSTIN-matched open company fail as TALLY_COMPANY_NOT_OPEN.
+    connected = bool(status.get("read_connected", status.get("odbc_connected"))
+                     and status.get("company_detected", status.get("company_open")))
     # GSTIN is the authoritative identity: an exact GSTIN match verifies the
     # company regardless of company-name formatting/display differences.
     verified = bool(connected and source and tally and gstin_match is True)
