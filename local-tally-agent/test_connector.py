@@ -12,6 +12,48 @@ class ConnectorSafetyTests(unittest.TestCase):
         with patch.object(agent, 'tally_post', side_effect=[b'not xml', b'<ENVELOPE><HEADER><STATUS>1</STATUS></HEADER><BODY><DATA><RESULT>700123456</RESULT></DATA></BODY></ENVELOPE>']):
             self.assertEqual(agent.read_tally_identity()['tally_serial'], '700123456')
 
+    def _company_xml(self, *companies):
+        body = ''.join(f'<COMPANY NAME="{n}"><GSTREGISTRATIONNUMBER>{g}</GSTREGISTRATIONNUMBER></COMPANY>' for n, g in companies)
+        return f'<ENVELOPE><BODY><DATA><COLLECTION>{body}</COLLECTION></DATA></BODY></ENVELOPE>'.encode()
+
+    def test_empty_expected_gstin_never_picks_a_blank_company_among_several(self):
+        xml = self._company_xml(('A', ''), ('B', '33AFHPM6103Q1Z8'))
+        with patch.object(agent, 'tally_post', side_effect=[xml, b'<x/>']):
+            r = agent.read_tally_identity()
+        self.assertEqual((r['company_gstin'], r['company_name']), ('', ''))   # ambiguous: reported, never guessed
+
+    def test_single_company_gstin_still_read_for_enrollment(self):
+        with patch.object(agent, 'tally_post', side_effect=[self._company_xml(('B', '33AFHPM6103Q1Z8')), b'<x/>']):
+            r = agent.read_tally_identity()
+        self.assertEqual((r['company_gstin'], r['company_name']), ('33AFHPM6103Q1Z8', 'B'))
+
+    def test_expected_gstin_selects_the_matching_company(self):
+        with patch.object(agent, 'tally_post', side_effect=[self._company_xml(('A', ''), ('B', '33AFHPM6103Q1Z8')), b'<x/>']):
+            r = agent.read_tally_identity('33AFHPM6103Q1Z8')
+        self.assertEqual(r['company_name'], 'B')
+
+    def test_gstin_read_from_taxunit_when_xml_collection_returns_none(self):
+        # Real TallyPrime behaviour observed: the XML company collection has no GSTIN; it lives on the TaxUnit object.
+        company = json.dumps({'tallymessage': [{'name': 'Sai', 'statename': 'Tamil Nadu'}]}).encode()
+        unit = json.dumps({'tallymessage': [{'gstregnumber': '33AFHPM6103Q1Z8'}]}).encode()
+        with patch.object(agent, 'tally_post', side_effect=[self._company_xml(('Sai', '')), company, unit, unit, b'<x/>']):
+            r = agent.read_tally_identity()
+        self.assertEqual((r['company_name'], r['company_gstin'], r['gstin_count']), ('Sai', '33AFHPM6103Q1Z8', 1))
+
+    def test_no_gstin_anywhere_is_reported_empty_never_invented(self):
+        empty = json.dumps({'tallymessage': [{'name': 'Sai'}]}).encode()
+        with patch.object(agent, 'tally_post', side_effect=[self._company_xml(('Sai', '')), empty, empty, empty, empty, b'<x/>']):
+            r = agent.read_tally_identity()
+        self.assertEqual((r['company_gstin'], r['gstin_count']), ('', 0))
+
+    def test_several_taxunit_registrations_are_not_guessed(self):
+        company = json.dumps({'tallymessage': [{'name': 'Sai'}]}).encode()
+        unit = json.dumps({'tallymessage': [{'gstregnumber': '33AFHPM6103Q1Z8'}, {'gstregnumber': '29AFHPM6103Q1ZB'}]}).encode()
+        with patch.object(agent, 'tally_post', side_effect=[self._company_xml(('Sai', '')), company, unit, unit, unit, b'<x/>']):
+            r = agent.read_tally_identity()
+        self.assertEqual(r['company_gstin'], '')   # ambiguity is reported through gstin_count, never chosen arbitrarily
+        self.assertGreater(r['gstin_count'], 1)
+
     def setUp(self):
         self.scope = {'installation_id': 'installation', 'agent_id': 1, 'user_id': 2,
                       'device_id': 3, 'company_gstin': '33AFHPM6103Q1Z8', 'tally_serial': '123456'}
@@ -67,3 +109,19 @@ class ConnectorSafetyTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class GstinRegressionTests(unittest.TestCase):
+    def test_company_gstins_tolerates_padding_and_dedupes(self):
+        import xml.etree.ElementTree as ET
+        from tally_local_agent import company_gstins
+        node = ET.fromstring('<COMPANY><GSTREGISTRATIONNUMBER> 33ABCDE1234F1Z5\n</GSTREGISTRATIONNUMBER><GSTIN>33ABCDE1234F1Z5</GSTIN></COMPANY>')
+        self.assertEqual(company_gstins(node), ['33ABCDE1234F1Z5'])
+
+    def test_blank_xml_gstin_falls_back_to_taxunit_json_and_never_guesses(self):
+        import tally_local_agent as t
+        xml = b'<ENVELOPE><COLLECTION><COMPANY NAME="Sai"><STATENAME>Tamil Nadu</STATENAME><GSTREGISTRATIONNUMBER></GSTREGISTRATIONNUMBER></COMPANY></COLLECTION></ENVELOPE>'
+        with patch.object(t, 'tally_post', return_value=xml), patch.object(t, 'read_company_gstins_via_json', return_value=['33ABCDE1234F1Z5']):
+            self.assertEqual(t.read_tally_identity()['company_gstin'], '33ABCDE1234F1Z5')
+        with patch.object(t, 'tally_post', return_value=xml), patch.object(t, 'read_company_gstins_via_json', return_value=[]):
+            self.assertEqual(t.read_tally_identity()['company_gstin'], '')
