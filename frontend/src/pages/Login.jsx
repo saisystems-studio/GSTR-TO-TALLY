@@ -112,7 +112,7 @@ function deriveUsername(email) {
 }
 
 const HEADINGS = {
-  forgot: { title: 'Reset Your Password', subtitle: 'Enter your registered email to receive a verification code.' },
+  forgot: { title: 'Reset Your Password', subtitle: 'Enter your User ID and registered email to receive a 6-digit verification code.' },
 }
 
 export default function Login({ onLogin, notice }) {
@@ -134,6 +134,7 @@ export default function Login({ onLogin, notice }) {
   const askTransfer = message => new Promise(resolve => setTransferAsk({ message, resolve }))
   const [forgotStep, setForgotStep] = useState('email')
   const [forgotEmail, setForgotEmail] = useState('')
+  const [forgotUserId, setForgotUserId] = useState('')   // UNIVERSAL: User ID (Tally Serial Number), separate from the registered email
   const [resetForm, setResetForm] = useState({ code: '', new_password: '', confirm_password: '' })
   const [showResetPassword, setShowResetPassword] = useState(false)
 
@@ -297,6 +298,7 @@ export default function Login({ onLogin, notice }) {
   const openForgotPassword = () => {
     setForgotStep('email')
     setForgotEmail(login.identifier.includes('@') ? login.identifier : '')
+    setForgotUserId(/^\d+$/.test(login.identifier.trim()) ? login.identifier.trim() : '')
     setResetForm({ code: '', new_password: '', confirm_password: '' })
     switchMode('forgot')
   }
@@ -313,19 +315,27 @@ export default function Login({ onLogin, notice }) {
   // Success is announced only after the server confirms the request was accepted; any upstream/mail failure is
   // shown as an error and the user stays where they are. The wording is the same whether or not the account exists.
   const sendResetCode = async ({ resend = false } = {}) => {
-    if (!forgotEmail.trim() || (!nexusOn && !forgotEmail.includes('@'))) {
-      setErrors({ forgot_email: nexusOn ? 'Enter your registered email address or Tally Serial Number.' : 'Enter a valid email address.' })
+    if (nexusOn) {
+      const found = {}
+      if (!forgotUserId.trim()) found.forgot_user_id = 'Enter your User ID (your Tally Serial Number).'
+      else if (!/^\d+$/.test(forgotUserId.trim())) found.forgot_user_id = 'The User ID is your numeric Tally Serial Number.'
+      if (!forgotEmail.trim()) found.forgot_email = 'Enter the registered email address.'
+      else if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(forgotEmail.trim())) found.forgot_email = 'Enter a valid email address.'
+      if (Object.keys(found).length) { setErrors(found); return }
+    } else if (!forgotEmail.trim() || !forgotEmail.includes('@')) {
+      setErrors({ forgot_email: 'Enter a valid email address.' })
       return
     }
     setErrors({})
     setBusy(true)
     try {
       let result = {}
-      if (nexusOn) result = await nexus.nexusForgot(forgotEmail.trim()); else await requestPasswordResetCode(forgotEmail.trim().toLowerCase())
+      if (nexusOn) result = await nexus.nexusForgot(forgotUserId.trim(), forgotEmail.trim()); else await requestPasswordResetCode(forgotEmail.trim().toLowerCase())
       notify(resend ? 'If the account exists, a new code has been emailed. Previous codes no longer work.' : 'If the account exists, a verification code has been emailed to the registered address. It is valid for 10 minutes.')
       setResendIn(Number(result.retry_after) || 60)
       setForgotStep('code')
     } catch (error) {
+      if (error.errors) setErrors({ forgot_user_id: error.errors.user_id, forgot_email: error.errors.email })
       if (error.code === 'resend_too_soon') { setResendIn(Number(error.retry_after) || 60); setForgotStep('code') }
       notify(error.message || 'Unable to send verification code. Please try again.', 'error')
     } finally {
@@ -336,14 +346,14 @@ export default function Login({ onLogin, notice }) {
   const submitResetPassword = async event => {
     event.preventDefault()
     const nextErrors = validatePasswordReset(resetForm)
-    if (!String(resetForm.code || '').trim()) nextErrors.code = 'Enter the 6-digit code sent to your email.'
+    if (!/^\d{6}$/.test(String(resetForm.code || '').trim())) nextErrors.code = 'Enter the 6-digit code sent to your email.'
     setErrors(nextErrors)
     if (Object.keys(nextErrors).length) return
     setBusy(true)
     try {
-      if (nexusOn) await nexus.nexusReset(resetForm.code.trim(), resetForm.new_password, forgotEmail.trim()); else await resetPasswordWithCode(forgotEmail.trim().toLowerCase(), resetForm.code.trim(), resetForm.new_password)
+      if (nexusOn) await nexus.nexusReset(resetForm.code.trim(), resetForm.new_password, forgotUserId.trim(), forgotEmail.trim()); else await resetPasswordWithCode(forgotEmail.trim().toLowerCase(), resetForm.code.trim(), resetForm.new_password)
       notify('Password updated. You can now log in with your new password.')
-      setLogin({ identifier: forgotEmail, password: '', remember: true })
+      setLogin({ identifier: nexusOn ? forgotUserId.trim() : forgotEmail, password: '', remember: true })
       switchMode('login')
     } catch (error) {
       notify(error.message || 'Unable to reset password.', 'error')
@@ -439,7 +449,8 @@ export default function Login({ onLogin, notice }) {
             <h2 className="auth-card-title">{HEADINGS.forgot.title}</h2>
             <p className="auth-card-subtitle">{forgotStep === 'email' ? HEADINGS.forgot.subtitle : 'Enter the code we emailed you and choose a new password.'}</p>
             {forgotStep === 'email' ? <form className="auth-form auth-form-panel" key="forgot-email" onSubmit={submitForgotEmail} noValidate>
-              <Field label={nexusOn ? 'Registered Email or Tally Serial Number' : 'Registered Email'} error={errors.forgot_email}><input type={nexusOn ? 'text' : 'email'} value={forgotEmail} onChange={event => setForgotEmail(event.target.value)} autoComplete={nexusOn ? 'off' : 'email'} /></Field>
+              {nexusOn && <Field label="User ID (Tally Serial Number)" error={errors.forgot_user_id}><input type="text" inputMode="numeric" value={forgotUserId} onChange={event => setForgotUserId(event.target.value)} autoComplete="username" /></Field>}
+              <Field label="Registered Email" error={errors.forgot_email}><input type="email" value={forgotEmail} onChange={event => setForgotEmail(event.target.value)} autoComplete="email" /></Field>
               <LoadingButton className="wide-button" loading={busy} type="submit">Send Verification Code</LoadingButton>
               <p className="auth-switch"><button type="button" onClick={() => switchMode('login')}>Back to Login</button></p>
             </form> : <form className="auth-form auth-form-panel" key="forgot-code" onSubmit={submitResetPassword} noValidate>
