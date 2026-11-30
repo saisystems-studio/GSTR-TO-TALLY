@@ -3293,7 +3293,10 @@ def _persist_confirmed_batch(client, batch, batch_items, response, target_name, 
                              "reason": ("Confirmed in Tally by read-back. " + note).strip(), "voucher_identifier": identifier})
             confirmed += 1
         else:
+            tally_said = (response.line_error or response.exception_text or response.description or response.error or "").strip()
             reason = ((note + " ") if note else "") + (read_error or f"This voucher was not found in company '{target_name}' on read-back.")
+            if tally_said:   # Tally's own words for the exact failure reason
+                reason = f"{reason} Tally said: {tally_said}"[:900]
             TallyVoucherMapping.objects.update_or_create(
                 idempotency_key=key,
                 defaults={"batch": batch, "invoice_id": voucher["invoice_id"],
@@ -4507,8 +4510,12 @@ def import_batch(batch, client=None, progress_callback=None, should_pause_callba
                     note=(f"Tally's batch response was not a clean count (created={response.created} altered={response.altered} "
                           f"errors={response.errors} ignored={response.ignored} exceptions={response.exceptions}); "
                           "each voucher was resolved by read-back instead."))
-                ambiguous_chunk = (chunk_number, [], response)
-                break
+                # This chunk's vouchers were each resolved by read-back above and are never resent. The REMAINING chunks hold
+                # different vouchers, so they are still sent: one unclean chunk must not leave every later voucher unprocessed.
+                ambiguous_chunk = ambiguous_chunk or (chunk_number, [], response)
+                if progress_callback:
+                    progress_callback(len(batch_results), len(clean_batch_candidates), batch_results, "")
+                continue
             persist_started = time.perf_counter()
             _persist_confirmed_batch(
                 client, batch, batch_items, response, target_name,
@@ -4640,8 +4647,8 @@ def import_batch(batch, client=None, progress_callback=None, should_pause_callba
                     f"Tally's batch response was not a clean count (created={response.created} altered={response.altered} "
                     f"errors={response.errors} ignored={response.ignored} exceptions={response.exceptions} "
                     f"cancelled={response.cancelled}); each voucher was resolved by read-back instead.")
-                if not complete:
-                    stop_sending = True
+                # An unclean chunk is resolved voucher-by-voucher by read-back below and is never resent; later chunks hold different
+                # vouchers, so sending continues (stopping here pushed every later voucher onto the slow per-voucher path).
                 _persist_confirmed_batch(
                     client, batch, batch_items, response, target_name,
                     lambda v: _key(company["gstin"], v, batch.company_scope_id or scope_id),
