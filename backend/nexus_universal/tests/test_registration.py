@@ -7,6 +7,8 @@ from django.utils import timezone
 from rest_framework.test import APIClient
 
 from nexus_universal import client, mirror, routing
+
+_NOT_FOUND = mock.patch("nexus_universal.routing.nexus_customer", return_value=None)
 from nexus_universal.models import UniversalRegistration
 
 ON = dict(NEXUS_UNIVERSAL_ENABLED=True, NEXUS_UNIVERSAL_CLIENT_ID="id",
@@ -18,6 +20,7 @@ FORM = {"name": "Kumar", "email": "a@b.co", "contact_number": "9876543210"}
 @override_settings(**ON)
 class RegistrationTests(TestCase):
     def setUp(self):
+        _NOT_FOUND.start(); self.addCleanup(_NOT_FOUND.stop)
         cache.clear()
         self.c = APIClient()
 
@@ -66,6 +69,8 @@ class RegistrationTests(TestCase):
 
 @override_settings(**ON)
 class RoutingTests(TestCase):
+    def setUp(self):
+        _NOT_FOUND.start(); self.addCleanup(_NOT_FOUND.stop)
     def test_default_mode_is_legacy(self):
         from django.conf import settings
         self.assertEqual(settings.NEXUS_INTEGRATION_MODE, "LEGACY")
@@ -139,6 +144,8 @@ class OutboxPolicyTests(TestCase):
 
 @override_settings(**ON)
 class ConcurrencyAndPolicyTests(TestCase):
+    def setUp(self):
+        _NOT_FOUND.start(); self.addCleanup(_NOT_FOUND.stop)
     def test_second_worker_cannot_send_while_first_holds_claim(self):
         UniversalRegistration.objects.create(external_customer_id="GSTR-5", status="SENDING", claimed_at=timezone.now())
         with mock.patch("nexus_universal.client.call") as m:
@@ -166,15 +173,29 @@ class ConcurrencyAndPolicyTests(TestCase):
         self.assertEqual(UniversalRegistration.objects.get().status, "REGISTERED")
 
     @override_settings(NEXUS_INTEGRATION_MODE="UNIVERSAL")
-    def test_existing_legacy_customer_not_registered_in_universal(self):
+    def test_stale_local_legacy_link_never_blocks_but_live_nexus_account_does(self):
         from django.contrib.auth import get_user_model
         from nexus_auth.models import NexusLink
         u = get_user_model().objects.create(username="legacy")
         NexusLink.objects.create(user=u, nexus_user_id="123456789", client_device_id="D", license={"authorized": True}, token_enc="x")
-        with mock.patch("nexus_universal.client.call") as m:
+        with mock.patch("nexus_universal.client.call", return_value={"status": "REGISTERED", "customer_id": 1, "license_type": "TRIAL", "license_state": "ACTIVE"}) as m:
+            self.assertEqual(routing.register_universal(FORM, "123456789").status_code, 201)   # Nexus says: not found -> eligible
+        m.assert_called_once()
+        with mock.patch("nexus_universal.routing.nexus_customer", return_value={"state": "INACTIVE"}), mock.patch("nexus_universal.client.call") as m2:
             r = routing.register_universal(FORM, "123456789")
-        m.assert_not_called()
-        self.assertEqual((r.status_code, r.data["code"]), (409, "account_exists"))
+        m2.assert_not_called(); self.assertEqual((r.status_code, r.data["code"]), (409, "account_exists"))   # ACTIVE/INACTIVE: never re-registered
+
+    @override_settings(NEXUS_INTEGRATION_MODE="UNIVERSAL")
+    def test_deleted_in_nexus_with_stale_local_row_is_not_silently_reused(self):
+        UniversalRegistration.objects.create(external_customer_id="GSTR-123456789", status="REGISTERED")
+        with mock.patch("nexus_universal.client.call", side_effect=client.UniversalError(409, "CUSTOMER_ALREADY_REGISTERED", "x", {"customer_id": 9})):
+            r = routing.register_universal(FORM, "123456789")
+        self.assertEqual((r.status_code, r.data["code"]), (409, "account_deleted"))   # soft-deleted: admin must Restore; protection kept
+
+    @override_settings(NEXUS_INTEGRATION_MODE="UNIVERSAL")
+    def test_nexus_unreachable_is_503_not_a_local_decision(self):
+        with mock.patch("nexus_universal.routing.nexus_customer", side_effect=client.UniversalError(502, "unreachable", "x")):
+            self.assertEqual(routing.register_universal(FORM, "123456789").status_code, 503)
 
     @override_settings(NEXUS_INTEGRATION_MODE="UNIVERSAL")
     def test_register_requires_verified_tally_serial(self):
