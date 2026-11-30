@@ -142,15 +142,17 @@ class ModeRoutingTests(TestCase):
         cache.clear()
         self.c = APIClient()
 
-    def test_known_legacy_customer_login_stays_legacy_in_universal_mode(self):
+    def test_stale_legacy_link_never_redirects_universal_login_to_legacy(self):
         from django.contrib.auth import get_user_model
         u = get_user_model().objects.create(username="legacy")
-        NexusLink.objects.create(user=u, nexus_user_id="123456789", client_device_id="D", license={"authorized": True}, token_enc="x")
-        with mock.patch("nexus_universal.client.call") as uni, mock.patch("nexus_auth.views.call", side_effect=NexusError(401, "invalid", "bad")) as legacy:
+        NexusLink.objects.create(user=u, nexus_user_id="123456789", client_device_id="DEV1", license={"authorized": True}, token_enc="x")
+        seen = {}
+        with mock.patch("nexus_universal.client.call", side_effect=fake(ok(), seen)), mock.patch("nexus_auth.views.call") as legacy:
             r = self.c.post("/api/nexus/login/", {"user_id": "123456789", "password": "p", "device": DEV}, format="json")
-        uni.assert_not_called()
-        legacy.assert_called_once()
-        self.assertEqual(r.status_code, 401)
+        legacy.assert_not_called()
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(seen["login"]["user_id"], "123456789")
+        self.assertTrue(NexusLink.objects.get(nexus_user_id="123456789", client_device_id="DEV1").license.get("universal"))
 
     def test_denied_universal_login_never_falls_back_to_legacy(self):
         with mock.patch("nexus_universal.client.call", side_effect=client.UniversalError(401, "INVALID_CREDENTIALS", "x")), \

@@ -106,8 +106,6 @@ def login(d, device):
     if not ok:
         return _out("The session could not be validated.", "session_invalid", 403, reason=reason)
     guard.remember_lease(token, a.get("offline_lease_seconds"))
-    if NexusLink.objects.filter(nexus_user_id=serial, client_device_id=device_id).exclude(license__has_key="universal").exists():
-        return _out("This Tally serial already has a legacy account on this device.", "account_exists", 409)
     lic = _lic(a.get("license") or v.get("license"), a)
     lic["universal_user_id"] = user_id   # needed by My Profile -> Change Password (Nexus identifies the account by User ID)
     session = service.establish({"user_id": serial, "email": v.get("email", ""), "contact_number": ""}, token, lic, device_id)
