@@ -252,13 +252,13 @@ RESET_CODE_COOLDOWN = 60        # seconds between code requests for the same ide
 RESET_CODE_HOURLY_LIMIT = 5     # requests per identifier per hour
 
 
-def _universal_reset_blocked(identifier):
-    """UNIVERSAL mode: a Universal-only customer (serial identifier with no legacy link) must not be sent to the legacy reset API, which
-    would silently do nothing. Nexus has no Universal forgot/reset contract yet (dependency), so say so explicitly. Legacy accounts and
-    e-mail identifiers are unchanged."""
+def _universal_reset(handler, data, identifier):
+    """UNIVERSAL mode: Universal-only customers (not a known legacy link) reset through the Nexus Universal API. Legacy accounts and
+    LEGACY mode are unchanged."""
     from nexus_universal.routing import is_universal, is_legacy_account
-    if is_universal() and identifier.isdigit() and not is_legacy_account(identifier):
-        return Response({"detail": "Password reset for this account is not available yet. Please contact support.", "code": "universal_reset_unavailable"}, status=503)
+    from nexus_universal import session as _uni
+    if is_universal() and not is_legacy_account(identifier if identifier.isdigit() else str(data.get("user_id", ""))):
+        return getattr(_uni, handler)(data)
     return None
 
 
@@ -271,7 +271,7 @@ class ForgotPasswordView(PublicView):
         identifier = str(request.data.get("identifier", "")).strip()[:254]
         if not identifier:
             return bad("Enter your registered email address or Tally Serial Number.", "identifier_required", 400)
-        blocked = _universal_reset_blocked(identifier)
+        blocked = _universal_reset('forgot_password', request.data, identifier)
         if blocked:
             return blocked
         who = digest(identifier.lower() + "|" + request.META.get("REMOTE_ADDR", ""))
@@ -305,7 +305,7 @@ class ResetPasswordView(PublicView):
         identifier = str(d.get("identifier", "")).strip()[:254]
         if not identifier:
             return bad("Enter your registered email address or Tally Serial Number.", "identifier_required", 400)
-        blocked = _universal_reset_blocked(identifier)
+        blocked = _universal_reset('reset_password', d, identifier)
         if blocked:
             return blocked
         try:

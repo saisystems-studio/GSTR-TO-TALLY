@@ -23,6 +23,8 @@ ENDPOINTS = {
     "register": "customers/register",
     "login": "auth/verify",
     "change_password": "auth/change-password",
+    "forgot_password": "auth/forgot-password",
+    "reset_password": "auth/reset-password",
     "validate_license": "licenses/validate",
     "activation_request": "activation/request",
     "activation_verify": "activation/verify",
