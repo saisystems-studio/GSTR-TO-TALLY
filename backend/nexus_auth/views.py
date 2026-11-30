@@ -106,27 +106,92 @@ class DetectSerialView(PublicView):
         return Response(result)
 
 
+
 class RegisterView(PublicView):
     def post(self, request):
         d = request.data
         tally = detected_tally(request)
+
         if not tally["detected"]:
             return bad(tally["message"], tally["code"], 409)
-        # The serial always comes from the verified connector read, never from the client body.
-        payload = {"name": str(d.get("name", "")).strip(), "email": str(d.get("email", "")).strip(),
-                   "contact_number": str(d.get("contact_number", "")).strip(),
-                   "tally_serial": tally["tally_serial"], "product": settings.NEXUS_PRODUCT_ID}
-        from nexus_universal.routing import is_universal, register_universal  # single path: UNIVERSAL mode skips legacy entirely
+
+        # Always use the verified Connector serial.
+        # Never trust the serial supplied by the browser.
+        payload = {
+            "name": str(d.get("name", "")).strip(),
+            "email": str(d.get("email", "")).strip(),
+            "contact_number": str(d.get("contact_number", "")).strip(),
+            "tally_serial": tally["tally_serial"],
+            "product": settings.NEXUS_PRODUCT_ID,
+        }
+
+        from nexus_universal.routing import (
+            is_universal,
+            register_universal,
+        )
+
+        # UNIVERSAL mode: Register through Universal API only.
         if is_universal():
             return register_universal(d, tally["tally_serial"])
+
+        # LEGACY mode: Preserve existing registration behaviour.
         try:
-            return Response(call("POST", "register/", payload), status=201)
+            result = call("POST", "register/", payload)
+
+            # Optional synchronization to Nexus Universal GSTR001.
+            # This must not change the successful legacy response.
+            if (
+                getattr(settings, "NEXUS_UNIVERSAL_ENABLED", False)
+                and getattr(settings, "NEXUS_UNIVERSAL_LEGACY_SHADOW", False)
+            ):
+                try:
+                    import logging
+
+                    from nexus_universal import mirror
+                    from nexus_universal.routing import external_id
+
+                    registration_body = {
+                        "external_customer_id": external_id(
+                            tally["tally_serial"]
+                        ),
+                        "customer_name": payload["name"],
+                        "email": payload["email"],
+                        "contact_number": payload["contact_number"],
+                    }
+
+                    reg, data, err = mirror.register(
+                        registration_body
+                    )
+
+                    if err is not None:
+                        logging.getLogger(__name__).warning(
+                            "Nexus Universal sync pending or failed: %s",
+                            reg.status,
+                        )
+
+                except Exception:
+                    import logging
+
+                    logging.getLogger(__name__).exception(
+                        "Nexus Universal shadow sync failed"
+                    )
+
+            return Response(result, status=201)
+
         except NexusError as exc:
             if exc.status == 409 or exc.code == "account_exists":
-                # Never creates a duplicate and never touches the existing account/license.
-                return bad("Existing Account: this Tally Serial Number is already registered. Sign in with your User ID, use Forgot Password, "
-                           "or choose Activate User. Registering again cannot replace the existing account or its email address.", "account_exists", 409)
+                return bad(
+                    "Existing Account: this Tally Serial Number is "
+                    "already registered. Sign in with your User ID, "
+                    "use Forgot Password, or choose Activate User. "
+                    "Registering again cannot replace the existing "
+                    "account or its email address.",
+                    "account_exists",
+                    409,
+                )
+
             return fail(exc)
+
 
 
 class LoginView(PublicView):
