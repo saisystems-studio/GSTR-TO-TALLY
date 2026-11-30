@@ -40,3 +40,19 @@ class ExternalIdReconcileTests(TestCase):
         with patch.object(client, "call", side_effect=fake):
             self.assertEqual(mirror._validate("GSTR-776776311")["state"], "ACTIVE")
         self.assertEqual(calls[1], {"serial_number": "776776311"})
+
+
+class UniversalResetGuardTests(TestCase):
+    @override_settings(NEXUS_INTEGRATION_MODE="UNIVERSAL")
+    def test_universal_only_serial_gets_explicit_503_not_a_silent_legacy_call(self):
+        from rest_framework.test import APIClient
+        with patch("nexus_auth.views.call") as legacy:
+            r = APIClient().post("/api/nexus/password/forgot/", {"identifier": "776776311"}, format="json")
+        self.assertEqual((r.status_code, r.data["code"]), (503, "universal_reset_unavailable")); legacy.assert_not_called()
+
+    @override_settings(NEXUS_INTEGRATION_MODE="LEGACY")
+    def test_legacy_mode_unchanged(self):
+        from rest_framework.test import APIClient
+        with patch("nexus_auth.views.call", return_value={"ok": True}) as legacy:
+            APIClient().post("/api/nexus/password/forgot/", {"identifier": "776776311"}, format="json")
+        legacy.assert_called()

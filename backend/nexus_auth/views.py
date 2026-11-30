@@ -252,6 +252,16 @@ RESET_CODE_COOLDOWN = 60        # seconds between code requests for the same ide
 RESET_CODE_HOURLY_LIMIT = 5     # requests per identifier per hour
 
 
+def _universal_reset_blocked(identifier):
+    """UNIVERSAL mode: a Universal-only customer (serial identifier with no legacy link) must not be sent to the legacy reset API, which
+    would silently do nothing. Nexus has no Universal forgot/reset contract yet (dependency), so say so explicitly. Legacy accounts and
+    e-mail identifiers are unchanged."""
+    from nexus_universal.routing import is_universal, is_legacy_account
+    if is_universal() and identifier.isdigit() and not is_legacy_account(identifier):
+        return Response({"detail": "Password reset for this account is not available yet. Please contact support.", "code": "universal_reset_unavailable"}, status=503)
+    return None
+
+
 class ForgotPasswordView(PublicView):
     """Sends the reset code through Nexus (which generates, stores, expires and emails it). The response is the
     same whether or not the account exists. Throttled here too, and a failed upstream call never counts against
@@ -261,6 +271,9 @@ class ForgotPasswordView(PublicView):
         identifier = str(request.data.get("identifier", "")).strip()[:254]
         if not identifier:
             return bad("Enter your registered email address or Tally Serial Number.", "identifier_required", 400)
+        blocked = _universal_reset_blocked(identifier)
+        if blocked:
+            return blocked
         who = digest(identifier.lower() + "|" + request.META.get("REMOTE_ADDR", ""))
         cooldown_key, hour_key = f"nexus-fp-cd:{who}", f"nexus-fp-hr:{who}"
         if not cache.add(cooldown_key, int(timezone.now().timestamp()), RESET_CODE_COOLDOWN):
@@ -292,6 +305,9 @@ class ResetPasswordView(PublicView):
         identifier = str(d.get("identifier", "")).strip()[:254]
         if not identifier:
             return bad("Enter your registered email address or Tally Serial Number.", "identifier_required", 400)
+        blocked = _universal_reset_blocked(identifier)
+        if blocked:
+            return blocked
         try:
             return Response(call("POST", "auth/reset-password/", {"identifier": identifier, "token": str(d.get("token", "")).strip(),
                                                                    "new_password": str(d.get("new_password", ""))}))
