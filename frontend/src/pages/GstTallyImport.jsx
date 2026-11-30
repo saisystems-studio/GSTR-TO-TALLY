@@ -1957,7 +1957,12 @@ function Step6ImportScreen({ batch, result, jobStatus, pauseAction, voucherResul
       'Not Attempted',
     ].includes(row.status)
   })
-  const detailRows = detailStatus === 'imported'
+  // Retry is offered whenever anything is left to do (unprocessed OR retryable failures), even when the run produced no result rows
+  // for the unprocessed vouchers; it continues the same batch and is checked against Tally first, so nothing is duplicated.
+  const canRetry = Boolean(result) && !noRecords && (remaining > 0 || retryableNotImported || failed > 0)
+  const busyNow = active || loading
+  const detailRows = detailStatus === 'all' ? rows
+    : detailStatus === 'imported'
     ? rows.filter(row => row.status === 'Imported')
     : detailStatus === 'already_imported'
       ? rows.filter(row => row.status === 'Already Imported')
@@ -1966,6 +1971,7 @@ function Step6ImportScreen({ batch, result, jobStatus, pauseAction, voucherResul
       : rows.filter(row => !['Imported', 'Already Imported'].includes(row.status))
   const detailCount = status => ({ imported, already_imported: alreadyImported, not_imported: notImported, remaining }[status] || 0)
   const toggleDetails = status => setDetailStatus(status)
+  const filterChips = [['all', 'All', rows.length], ['imported', 'Imported', imported], ['already_imported', 'Already Imported', alreadyImported], ['not_imported', 'Not Imported', notImported], ['remaining', 'Remaining', remaining]]
   const reasonFor = row => {
     // The import service preserves technical detail for the report, but also
     // supplies this normalized operator-safe explanation for the UI.
@@ -2018,37 +2024,38 @@ function Step6ImportScreen({ batch, result, jobStatus, pauseAction, voucherResul
           {pending > 0 && <p className="step6-pending-note" role="status"><strong>{fmtNum(pending)}</strong> verification pending: Tally accepted the write but the read-back could not be confirmed. They are not counted as imported or failed, and are never resent automatically. Verify them in Tally before any retry.</p>}
         </aside>
       </div>
-      {detailStatus && <Step6StatusPanel status={detailStatus} count={detailCount(detailStatus)} rows={detailRows} reasonFor={reasonFor} onClose={() => setDetailStatus('')} />}
+      {(detailStatus || (result && rows.length > 0)) && <Step6StatusPanel status={detailStatus || 'all'} count={detailStatus === 'all' || !detailStatus ? rows.length : detailCount(detailStatus)} rows={detailRows} reasonFor={reasonFor} filters={filterChips} onFilter={toggleDetails} onClose={() => setDetailStatus('')} />}
       <footer className="step6-footer">
         <nav className="step6-actions">
-          <button type="button" className="step6-secondary" onClick={onBackToVouchers}>Back to Voucher Preview</button>
-          <button type="button" className="step6-secondary" onClick={() => downloadImportReport(jobStatus, result)}>Download Report</button>
+          <button type="button" className="step6-secondary" onClick={onBackToVouchers} disabled={busyNow}>Back to Voucher Preview</button>
           {!result && !stalledMessage && <button type="button" className="step6-primary step6-start" onClick={onImport} disabled={noRecords || loading || Boolean(jobStatus)}>Start Import</button>}
-          {retryableNotImported && <button type="button" className="step6-secondary" onClick={onImport} disabled={loading || active}>Retry Import</button>}
-          {result && <button type="button" className="step6-primary" disabled={noRecords} onClick={onFinish}>Finish</button>}
+          {canRetry && <button type="button" className={unprocessed ? 'step6-primary step6-retry' : 'step6-secondary step6-retry'} onClick={onImport} disabled={busyNow} title={busyNow ? 'An import is already running' : 'Continue this batch; vouchers already in Tally are not duplicated'}>{busyNow ? 'Import running…' : 'Retry Import'}</button>}
+          <button type="button" className="step6-secondary" onClick={() => downloadImportReport(jobStatus, result)}>Download Report</button>
+          {result && <button type="button" className="step6-primary" disabled={noRecords || busyNow} title={busyNow ? 'Wait for the import to finish' : ''} onClick={onFinish}>Finish</button>}
         </nav>
       </footer>
     </div>
   </section>
 }
 
-function Step6StatusPanel({ status, count, rows, reasonFor, onClose }) {
-  const title = { imported: 'Imported Vouchers', already_imported: 'Already Imported Vouchers', not_imported: 'Not Imported Vouchers', remaining: 'Remaining Vouchers' }[status]
+function Step6StatusPanel({ status, count, rows, reasonFor, onClose, filters = [], onFilter }) {
+  const title = { all: 'All Vouchers', imported: 'Imported Vouchers', already_imported: 'Already Imported Vouchers', not_imported: 'Not Imported Vouchers', remaining: 'Remaining Vouchers' }[status]
   const copy = status === 'not_imported'
     ? 'These vouchers could not be imported to Tally. Check the reason for each voucher and correct the data if required.'
     : status === 'imported' ? 'Successfully imported to Tally.'
       : status === 'already_imported' ? 'These vouchers were already available in the verified Tally company and were not imported again.'
-        : 'These vouchers are pending processing.'
+        : status === 'all' ? 'Every voucher processed so far, with its status and exact reason.' : 'These vouchers are pending processing. Click Retry Import to process them.'
   const emptyCopy = `No ${status === 'already_imported' ? 'already imported' : status === 'not_imported' ? 'not imported' : status} vouchers in this batch.`
   return <section className={`step6-detail-panel step6-status-panel step6-status-panel-${status}${count > 0 ? ' has-records' : ''}`}>
     <div className="step6-detail-heading"><span><strong>{status === 'not_imported' ? '❗ ' : status === 'imported' ? '✓ ' : ''}{title} ({fmtNum(count)})</strong></span><button type="button" onClick={onClose}>Close</button></div>
+    {filters.length > 0 && <div className="step6-filter-chips" role="group" aria-label="Filter vouchers by status">{filters.map(([key, label, n]) => <button type="button" key={key} className={`step6-chip${status === key ? ' is-selected' : ''}`} onClick={() => onFilter(key)}>{label} ({fmtNum(n)})</button>)}</div>}
     <p className="step6-status-panel-copy">{count > 0 ? copy : emptyCopy}</p>
-    {count > 0 && <Step6DetailsTable rows={rows} reasonFor={reasonFor} includeReason={status !== 'imported'} />}
+    {rows.length > 0 && <Step6DetailsTable rows={rows} reasonFor={reasonFor} includeReason={status !== 'imported'} />}
   </section>
 }
 
 function Step6DetailsTable({ rows, reasonFor, includeReason = true }) {
-  return <div className="step6-inline-table-wrap"><table className="step6-inline-table"><thead><tr><th>Voucher / Invoice No</th><th>Voucher Date</th><th>GSTIN</th><th>Amount</th><th>Status</th>{includeReason && <th>Reason</th>}</tr></thead><tbody>{rows.map((row, index) => <tr key={`${row.invoice_no || row.invoice_number}-${index}`}><td>{row.invoice_no || row.invoice_number || '-'}</td><td>{row.voucher_date || row.date || '-'}</td><td>{row.gstin || row.party_gstin || '-'}</td><td>{row.final_total || row.final_voucher_total || row.invoice_total || row.amount || '-'}</td><td><StatusBadge value={row.status || '-'} /></td>{includeReason && <td>{reasonFor(row)}</td>}</tr>)}</tbody></table></div>
+  return <div className="step6-inline-table-wrap"><table className="step6-inline-table"><thead><tr><th>Invoice No</th><th>Date</th><th>Party</th><th>Amount</th><th>Status</th>{includeReason && <th>Reason</th>}</tr></thead><tbody>{rows.map((row, index) => <tr key={`${row.invoice_no || row.invoice_number}-${index}`}><td>{row.invoice_no || row.invoice_number || '-'}</td><td>{row.voucher_date || row.date || '-'}</td><td title={row.gstin || row.party_gstin || ''}>{row.party || row.party_name || row.gstin || row.party_gstin || '-'}</td><td>{row.final_total || row.final_voucher_total || row.invoice_total || row.amount || '-'}</td><td><StatusBadge value={row.status || '-'} /></td>{includeReason && <td>{reasonFor(row)}</td>}</tr>)}</tbody></table></div>
 }
 
 function Step6ResultModal({ status, rows, onClose, onViewError }) {
