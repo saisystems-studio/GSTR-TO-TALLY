@@ -13389,3 +13389,16 @@ Serial numbers friends   3D transfer hero (ImportTransfer3D.jsx): the visual cen
 .serial-verified { margin: 6px 0 0; font-size: 13px; font-weight: 600; color: #15803d; display: flex; align-items: center; gap: 6px; }
 
 .step6-pending-note { grid-column: 1 / -1; margin: 6px 0 0; padding: 8px 10px; border: 1px solid #f2d49b; background: #fff8e8; color: #7a5200; border-radius: 8px; font-size: 13px; }
+
+
+/* Step 6: no clipped progress bar / processed count; compact result table; filter chips; prominent Retry */
+.step6-center-card { display: flex; flex-direction: column; overflow: visible; }
+.step6-center-card .transfer3d { flex: 1 1 auto; min-height: 96px; height: auto; }
+.step6-progress-copy, .step6-progress-bar, .step6-progress-meta, .step6-center-card > h2, .step6-center-card > p { flex: 0 0 auto; }
+.step6-filter-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 6px; }
+.step6-chip { border: 1px solid #cfe3f3; background: #fff; color: #0b4a9d; border-radius: 99px; padding: 3px 11px; font-size: 12px; font-weight: 600; cursor: pointer; }
+.step6-chip.is-selected { background: #087cf0; border-color: #087cf0; color: #fff; }
+.step6-inline-table td, .step6-inline-table th { padding: 5px 8px; font-size: 12.5px; }
+.step6-inline-table-wrap { max-height: 220px; overflow: auto; }
+.step6-retry { box-shadow: 0 0 0 3px rgba(8, 124, 240, .18); }
+.step6-actions button:disabled { opacity: .55; cursor: not-allowed; }
