@@ -213,8 +213,8 @@ class LoginView(PublicView):
     def post(self, request):
         d = request.data
         device = service.device_block(d)
-        from nexus_universal.routing import is_universal, is_legacy_account
-        if is_universal() and not is_legacy_account(str(d.get("user_id", "")).strip()):  # known legacy customers stay on legacy
+        from nexus_universal.routing import is_universal
+        if is_universal():  # UNIVERSAL mode: Nexus Universal auth/verify only, never the legacy endpoint (a stale legacy link must not redirect login)
             from nexus_universal import session as _uni
             return _uni.login(d, device)
         user_id = str(d.get("user_id", "")).strip()
@@ -270,9 +270,9 @@ RESET_CODE_HOURLY_LIMIT = 5     # requests per identifier per hour
 def _universal_reset(handler, data, identifier):
     """UNIVERSAL mode: Universal-only customers (not a known legacy link) reset through the Nexus Universal API. Legacy accounts and
     LEGACY mode are unchanged."""
-    from nexus_universal.routing import is_universal, is_legacy_account
+    from nexus_universal.routing import is_universal
     from nexus_universal import session as _uni
-    if is_universal() and not is_legacy_account(identifier if identifier.isdigit() else str(data.get("user_id", ""))):
+    if is_universal():
         return getattr(_uni, handler)(data)
     return None
 
