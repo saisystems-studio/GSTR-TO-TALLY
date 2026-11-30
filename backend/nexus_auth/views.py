@@ -46,7 +46,7 @@ def bad(message, code, status=400):
 
 
 DISCOVERY_FRESH_SECONDS = 45
-META_FIELDS = ("edition", "tss_details", "virtual_user_limit", "license_administrator", "gateway_server", "registered_email", "tss_expiry_date")
+META_FIELDS = ("edition", "tss_details", "virtual_user_limit", "license_administrator", "gateway_server", "registered_email", "tss_expiry_date", "tss_active", "company_name", "company_gstin")
 
 
 def digest(value):
@@ -84,6 +84,20 @@ def detected_tally(request):
     if not agent.tally_reachable or not agent.detected_serial:
         return {"detected": False, "code": "tally_not_running", "message": "TallyPrime is not running or its serial number could not be verified. Open TallyPrime and retry."}
     return {"detected": True, "tally_serial": agent.detected_serial, "identity": agent.identity or {}}
+
+
+def tally_details(tally):
+    """The Nexus `tally` object, built ONLY from what the Connector actually read from TallyPrime. Missing values stay absent
+    (never guessed), so Nexus reports exactly what is still needed."""
+    m = tally.get("identity") or {}
+    ed = str(m.get("edition") or "")
+    out = {"serial": str(tally.get("tally_serial") or ""), "edition": ed.replace("TallyPrime", "").strip() or ed,
+           "license_admin": m.get("license_administrator"), "tss_expiry": m.get("tss_expiry_date"),
+           "gstin": m.get("company_gstin"), "company_name": m.get("company_name")}
+    tss = m.get("tss_active", m.get("tss_details"))
+    if tss not in (None, ""):
+        out["tss_active"] = tss
+    return {k: v for k, v in out.items() if v not in (None, "")}
 
 
 class PublicView(APIView):
@@ -132,7 +146,7 @@ class RegisterView(PublicView):
 
         # UNIVERSAL mode: Register through Universal API only.
         if is_universal():
-            return register_universal(d, tally["tally_serial"])
+            return register_universal(d, tally["tally_serial"], tally_details(tally))
 
         # LEGACY mode: Preserve existing registration behaviour.
         try:

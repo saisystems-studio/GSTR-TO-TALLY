@@ -468,7 +468,8 @@ def enroll(origin, config):
         api(origin, '/api/nexus/connector/discovery/', {
             'enrollment_id': pending['enrollment_id'], 'poll_secret': pending['poll'],
             'tally_reachable': identity.get('tally_reachable', False) and bool(identity.get('tally_serial')),
-            'tally_serial': identity.get('tally_serial', ''), **(read_license_meta() if identity.get('tally_serial') else {})})
+            'tally_serial': identity.get('tally_serial', ''),
+            'company_name': identity.get('company_name', ''), 'company_gstin': identity.get('company_gstin', ''), **(read_license_meta() if identity.get('tally_serial') else {})})
     except (urllib.error.URLError, OSError, ValueError):
         logging.info('Discovery report will retry.')
     try:
