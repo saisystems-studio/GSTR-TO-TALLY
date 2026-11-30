@@ -1,6 +1,7 @@
+import { API_ROOT } from './apiRoot.js'
 import { authenticatedFetch } from './authApi'
 
-const BASE = '/api/subscriptions'
+const BASE = `${API_ROOT}/api/subscriptions`
 
 async function request(path, options = {}) {
   const response = await authenticatedFetch(`${BASE}${path}`, options)

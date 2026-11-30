@@ -1,4 +1,5 @@
-const AUTH_BASE = import.meta.env.VITE_AUTH_API_BASE_URL || '/api/auth'
+import { API_ROOT } from './apiRoot.js'
+const AUTH_BASE = import.meta.env.VITE_AUTH_API_BASE_URL || `${API_ROOT}/api/auth`
 const ACCESS_KEY = 'gst-access-token'
 const REFRESH_KEY = 'gst-refresh-token'
 const DEVICE_KEY = 'gst-device-id'
@@ -66,7 +67,7 @@ export async function activateProductLicenseSession(activationKey, snapshot = {}
     state: snapshot.state || '',
     financial_year: snapshot.financial_year || '',
   }
-  const response = await fetch('/api/gst-tally/license/activate/', {
+  const response = await fetch(`${API_ROOT}/api/gst-tally/license/activate/`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
