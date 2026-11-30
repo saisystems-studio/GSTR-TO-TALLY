@@ -1935,7 +1935,9 @@ function Step6ImportScreen({ batch, result, jobStatus, pauseAction, voucherResul
   const completedWithErrors = Boolean(result && (notImported > 0 || pending > 0))
   // Nothing was confirmed, rejected or pending: this is never a success. (total = 0 included; percent above is already 0-safe.)
   const noRecords = total === 0 || Boolean(result && imported + alreadyImported + notImported + pending === 0)
-  const title = noRecords ? 'No Valid Invoice Records' : result ? (completedWithErrors ? 'Import Completed with Errors' : 'Import Completed Successfully')
+  // Never "Completed" while eligible vouchers were left unprocessed (unless the run was explicitly aborted, with its reason shown).
+  const unprocessed = Boolean(result && remaining > 0 && !result.aborted)
+  const title = noRecords ? 'No Valid Invoice Records' : result ? (unprocessed ? `Import Incomplete — ${remaining} voucher${remaining === 1 ? '' : 's'} not processed` : result.aborted ? `Import Aborted${result.abort_reason ? ': ' + result.abort_reason : ''}` : completedWithErrors ? 'Import Completed with Errors' : 'Import Completed Successfully')
     : stalledMessage ? 'Import Stalled'
     : jobStatus?.status === 'PAUSED' ? 'Import Paused'
     : !jobStatus ? (loading ? 'Starting Import…' : 'Import Not Started') : 'Importing to Tally'
@@ -2001,8 +2003,8 @@ function Step6ImportScreen({ batch, result, jobStatus, pauseAction, voucherResul
             <p style={{ margin: '0 0 8px' }}>{stalledMessage}</p>
             <button type="button" className="step6-secondary" onClick={onImport}>Retry import</button>
           </div>}
-          {result && !noRecords && <p>{completedWithErrors ? 'Some vouchers require attention.' : 'All vouchers were acknowledged by Tally.'}</p>}
-          <ImportTransfer3D headline="" subline="" status={result ? (completedWithErrors || noRecords ? 'PARTIAL' : 'COMPLETED') : 'ACTIVE'} />
+          {result && !noRecords && <p>{unprocessed ? 'Some vouchers were not sent to Tally. Click Retry to process the remaining vouchers; vouchers already in Tally are never duplicated.' : completedWithErrors ? 'Some vouchers require attention.' : 'All vouchers were acknowledged by Tally.'}</p>}
+          <ImportTransfer3D headline="" subline="" status={result ? (completedWithErrors || unprocessed || noRecords ? 'PARTIAL' : 'COMPLETED') : 'ACTIVE'} />
           <div className="step6-progress-copy"><strong>{fmtNum(processed)} of {fmtNum(total)} processed</strong><strong>{percent.toFixed(0)}%</strong></div>
           <div className="step6-progress-bar"><span style={{ width: `${percent}%` }} /></div>
           <p className="step6-progress-meta">Batch {currentBatch} of {batchCount || 1} <span>•</span> Elapsed time: {formatDuration(elapsed)}</p>
