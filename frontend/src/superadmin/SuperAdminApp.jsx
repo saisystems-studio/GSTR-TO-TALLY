@@ -15,6 +15,7 @@ import DeviceRequests from './pages/DeviceRequests.jsx'
 import Settings from './pages/Settings.jsx'
 import Profile from './pages/Profile.jsx'
 import { SA_SESSION_EXPIRED_EVENT, clearSession, fetchMe, hasSession, signOut } from './services/superadminAuthApi.js'
+import { appPath, currentPath } from '../utils/routing.js'
 
 const VALID_SECTIONS = new Set(['dashboard', 'customers', 'licenses', 'device-requests', 'payments', 'audit-logs', 'settings', 'profile'])
 
@@ -32,23 +33,23 @@ function parseRoute(pathname) {
 
 function pushRoute(section, param) {
   const path = param ? `/superadmin/${section}/${param}` : `/superadmin/${section}`
-  if (window.location.pathname !== path) window.history.pushState({}, '', path)
+  if (currentPath() !== path) window.history.pushState({}, '', appPath(path))
 }
 
 export default function SuperAdminApp() {
   const [authState, setAuthState] = useState({ status: 'loading', profile: null })
-  const [route, setRoute] = useState(() => parseRoute(window.location.pathname))
+  const [route, setRoute] = useState(() => parseRoute(currentPath()))
 
   useEffect(() => {
     let cancelled = false
     const onExpired = () => { if (!cancelled) { setAuthState({ status: 'anonymous', profile: null }); pushRoute('login') } }
     window.addEventListener(SA_SESSION_EXPIRED_EVENT, onExpired)
-    const onPop = () => setRoute(parseRoute(window.location.pathname))
+    const onPop = () => setRoute(parseRoute(currentPath()))
     window.addEventListener('popstate', onPop)
 
     if (!hasSession()) {
       setAuthState({ status: 'anonymous', profile: null })
-      if (window.location.pathname.startsWith('/superadmin') && route.section !== 'login' && route.section !== 'forgot-password' && route.section !== 'reset-password') {
+      if (currentPath().startsWith('/superadmin') && route.section !== 'login' && route.section !== 'forgot-password' && route.section !== 'reset-password') {
         pushRoute('login')
       }
     } else {

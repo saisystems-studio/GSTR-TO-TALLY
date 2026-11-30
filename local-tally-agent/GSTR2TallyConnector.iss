@@ -59,8 +59,11 @@ var
 procedure StopConnector();
 var
   Rc: Integer;
+  Q: String;
 begin
-  Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM {#MyAppExeName}', '', SW_HIDE, ewWaitUntilTerminated, Rc);
+  { Only the process whose executable path is exactly this installation's file; never another installation's Connector. }
+  Q := '$p=''' + ExpandConstant('{app}\{#MyAppExeName}') + '''; Get-CimInstance Win32_Process -Filter "Name=''{#MyAppExeName}''" | Where-Object { $_.ExecutablePath -eq $p } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }';
+  Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'), '-NoProfile -NonInteractive -WindowStyle Hidden -Command "' + Q + '"', '', SW_HIDE, ewWaitUntilTerminated, Rc);
 end;
 
 procedure CurPageChanged(CurPageID: Integer);
@@ -95,49 +98,8 @@ begin
     DelTree(ExpandConstant('{localappdata}\GSTR2TallyConnector'), True, True, True);
 end;
 
-const
-  UninstKey = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{A34F75D7-9B47-4C85-A293-2DD3B9F47D6F}_is1';
-
-{ Returns the install folder of any registered installation whose EXE really
-  exists (checks every registry view). A stale entry whose EXE is gone is
-  ignored, so repair / fresh install is allowed. }
-function ExistingInstallDir(): String;
-var
-  Loc: String;
-  I: Integer;
-  Root: Integer;
-begin
-  Result := '';
-  for I := 0 to 2 do
-  begin
-    case I of
-      0: Root := HKLM64;
-      1: Root := HKLM32;
-    else
-      Root := HKCU;
-    end;
-    if RegQueryStringValue(Root, UninstKey, 'InstallLocation', Loc) then
-    begin
-      Loc := RemoveBackslashUnlessRoot(Loc);
-      if (Loc <> '') and FileExists(Loc + '\{#MyAppExeName}') then
-      begin
-        Result := Loc;
-        Exit;
-      end;
-    end;
-  end;
-end;
-
 function InitializeSetup(): Boolean;
-var
-  Dir: String;
 begin
+  { Same AppId: running the installer again upgrades in place (files replaced, %LOCALAPPDATA% pairing state untouched). }
   Result := True;
-  Dir := ExistingInstallDir();
-  if Dir <> '' then
-  begin
-    if not WizardSilent() then
-      MsgBox('GSTR2Tally Connector Already Installed' + #13#10 + Dir, mbInformation, MB_OK);
-    Result := False;
-  end;
 end;
