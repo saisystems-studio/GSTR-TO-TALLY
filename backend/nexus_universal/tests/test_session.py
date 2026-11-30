@@ -91,6 +91,15 @@ class UniversalLoginTests(TestCase):
         self.assertEqual(r2.status_code, 200)
         self.assertTrue(seen["device_authorize"]["confirm_transfer"])
 
+    def test_omitted_or_null_confirmation_is_never_cancel(self):
+        for extra in ({}, {"confirm_transfer": None}):
+            seen = {}
+            resp = ok(device_authorize=client.UniversalError(409, "TRANSFER_CONFIRMATION_REQUIRED", "x"))
+            with mock.patch("nexus_universal.client.call", fake(resp, seen)):
+                r = self.c.post("/api/nexus/login/", {"user_id": "900000001", "password": "p", "device": DEV, **extra}, format="json")
+            self.assertEqual((r.status_code, r.json()["code"]), (409, "device_conflict"), extra)   # popup, not transfer_cancelled
+            self.assertNotIn("confirm_transfer", seen["device_authorize"], extra)                    # nothing sent to Nexus as false
+
     def test_ok_revokes_previous_device_and_denies_it_afterwards(self):
         from django.contrib.auth import get_user_model
         from nexus_auth import service
