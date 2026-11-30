@@ -377,6 +377,9 @@ def read_tally_identity(expected_gstin=''):
     return result
 
 
+LICENSE_META_CACHE: dict[str, Any] = {}
+
+
 def read_license_meta():
     """Optional TallyPrime licence details via $$LicenseInfo. Only values Tally actually returns are
     included; unsupported parameters are skipped (never guessed). Experimental: see docs."""
@@ -517,7 +520,10 @@ def run(origin):
                         api(origin, API_PREFIX+f'jobs/{job_id}/result/', journal.previous(job_id), token)
                         journal.acknowledged(job_id)
                 identity = read_tally_identity(scope['company_gstin'])
-                _, health = api(origin, API_PREFIX+'heartbeat/', identity, token)
+                # Edition / License Administrator as read from TallyPrime (cached 60s), so registration after pairing carries them too.
+                if identity.get('tally_serial') and time.time() - LICENSE_META_CACHE.get('at', 0) > 60:
+                    LICENSE_META_CACHE.update(at=time.time(), meta=read_license_meta())
+                _, health = api(origin, API_PREFIX+'heartbeat/', {**identity, **(LICENSE_META_CACHE.get('meta') or {})}, token)
                 if health.get('verified'):
                     status, job = api(origin, API_PREFIX+'next-job/', token=token)
                     if status == 200 and job.get('job_id'):
