@@ -96,6 +96,8 @@ def login(d, device):
         if e.code == "TRANSFER_CONFIRMATION_REQUIRED":
             return _out(TRANSFER_TEXT, "device_conflict", 409, mode="universal")
         # Nexus no longer enforces a first-login password change (contract 808f32d): never redirect Universal accounts to a change page.
+        if e.code == "PASSWORD_CHANGE_REQUIRED":   # legacy behaviour Nexus has removed; never surface it as a redirect code
+            return _out("Sign-in could not be completed. Please contact Sai Infosys.", "login_unavailable", 403)
         return _error(e)
     token = a.get("session_token")
     if not token or a.get("authorization") != "ACTIVE":
