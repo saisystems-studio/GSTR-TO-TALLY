@@ -249,7 +249,7 @@ class HeartbeatView(PublicConnectorView):
     def post(self, request):
         agent = authenticated_agent(request)
         identity = {key: str(request.data.get(key, ''))[:100] for key in
-                    ('company_state', 'financial_year_from', 'financial_year_to', 'books_from')}
+                    ('company_state', 'financial_year_from', 'financial_year_to', 'books_from', 'edition', 'license_administrator')}
         LocalTallyAgent.objects.filter(pk=agent.pk).update(
             identity=identity,
             detected_serial=str(request.data.get('tally_serial', '')).strip()[:64],
