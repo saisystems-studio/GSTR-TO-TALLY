@@ -193,3 +193,20 @@ class ModeRoutingTests(TestCase):
         NexusLink.objects.update(last_checked_at=None)
         with mock.patch("nexus_universal.client.call", return_value={"active": False, "reason": "license_expired", "license_state": "EXPIRED"}):
             self.assertFalse(service.revalidate(NexusLink.objects.get()))
+
+
+@override_settings(**ON)
+class ProfileChangePasswordTests(TestCase):
+    def test_universal_profile_change_goes_to_nexus_with_user_id(self):
+        from django.contrib.auth import get_user_model
+        from nexus_universal import session as sess
+        u = get_user_model().objects.create(username="u1")
+        link = NexusLink.objects.create(user=u, nexus_user_id="776776311", client_device_id="d", license={"universal": True, "universal_user_id": "900000001"})
+        sent = []
+        with mock.patch("nexus_universal.client.call", side_effect=lambda op, body, **k: sent.append((op, body)) or {"changed": True}):
+            r = sess.profile_change_password(link, {"current_password": "Old#1234", "new_password": "New#12345"})
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(sent, [("change_password", {"user_id": "900000001", "current_password": "Old#1234", "new_password": "New#12345"})])
+        with mock.patch("nexus_universal.client.call", side_effect=client.UniversalError(401, "INVALID_CREDENTIALS", "x")):
+            r2 = sess.profile_change_password(link, {"current_password": "bad", "new_password": "New#12345"})
+        self.assertEqual((r2.status_code, r2.data["code"]), (400, "invalid_credentials"))
