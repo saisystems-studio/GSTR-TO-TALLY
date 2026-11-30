@@ -18,6 +18,10 @@ class Command(BaseCommand):
         p.add_argument("--limit", type=int, default=0)
 
     def handle(self, *a, **o):
+        if o["execute"]:
+            # customers/register issues a NEW trial in Nexus. Existing customers must be migrated on the Nexus side with
+            # `migrate_tallysl_to_universal` (preserves User ID, password, licence and exact expiry; never issues a trial).
+            raise CommandError("Disabled: this would create a second trial. Use Nexus `migrate_tallysl_to_universal` instead.")
         if o["execute"] and not (settings.NEXUS_UNIVERSAL_ENABLED and mirror.client.is_configured()):
             raise CommandError("Universal API is not enabled/configured (NEXUS_UNIVERSAL_*). Nothing was sent.")
         links = NexusLink.objects.exclude(license__has_key="universal").filter(revoked_reason="").select_related("user").order_by("pk")
