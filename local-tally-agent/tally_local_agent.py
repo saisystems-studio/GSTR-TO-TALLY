@@ -397,6 +397,8 @@ def read_license_meta():
     admin = param('AdminEmailID')
     if admin:
         meta['license_administrator'] = admin
+    # TSS (subscription) status/expiry is NOT readable through any supported TallyPrime interface ($$LicenseInfo IsLicensedMode only says
+    # the product is licensed, NOT that TSS is active), so it is never reported here.
     return meta
 
 

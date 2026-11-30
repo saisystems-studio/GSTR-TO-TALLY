@@ -300,3 +300,12 @@ class TallyDetailsTests(TestCase):
         with mock.patch("nexus_universal.client.call", side_effect=fake):
             r = routing.register_universal(FORM, "123456789", self.TALLY)
         self.assertEqual(r.status_code, 201)
+
+
+class TallyDetailsBuildTests(TestCase):
+    def test_built_only_from_connector_values(self):
+        from nexus_auth.views import tally_details
+        t = tally_details({"tally_serial": "776776311", "identity": {"edition": "TallyPrime Silver", "license_administrator": "a@b.co",
+                           "tss_status": "Active", "company_name": "ACME", "company_gstin": "33ABCDE1234F1Z5"}})
+        self.assertEqual(t, {"serial": "776776311", "edition": "Silver", "license_admin": "a@b.co", "gstin": "33ABCDE1234F1Z5", "company_name": "ACME"})  # IsLicensedMode-style status is never turned into TSS
+        self.assertEqual(tally_details({"tally_serial": "776776311", "identity": {}}), {"serial": "776776311"})
