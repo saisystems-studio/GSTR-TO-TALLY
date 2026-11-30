@@ -83,7 +83,8 @@ def detected_tally(request):
         return {"detected": False, "code": "connector_offline", "message": "This server has no report from your Connector. Start the GSTR2Tally Connector and make sure it is set to this same server, then retry."}
     if not agent.tally_reachable or not agent.detected_serial:
         return {"detected": False, "code": "tally_not_running", "message": "TallyPrime is not running or its serial number could not be verified. Open TallyPrime and retry."}
-    return {"detected": True, "tally_serial": agent.detected_serial, "identity": agent.identity or {}}
+    return {"detected": True, "tally_serial": agent.detected_serial,
+            "identity": {**(agent.identity or {}), "company_name": agent.detected_company_name, "company_gstin": agent.detected_company_gstin}}
 
 
 def tally_details(tally):

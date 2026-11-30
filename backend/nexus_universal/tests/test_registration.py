@@ -309,3 +309,17 @@ class TallyDetailsBuildTests(TestCase):
                            "tss_status": "Active", "company_name": "ACME", "company_gstin": "33ABCDE1234F1Z5"}})
         self.assertEqual(t, {"serial": "776776311", "edition": "Silver", "license_admin": "a@b.co", "gstin": "33ABCDE1234F1Z5", "company_name": "ACME"})  # IsLicensedMode-style status is never turned into TSS
         self.assertEqual(tally_details({"tally_serial": "776776311", "identity": {}}), {"serial": "776776311"})
+
+
+class PairedAgentPayloadTests(TestCase):
+    def test_heartbeat_edition_and_admin_reach_tally_payload(self):
+        from django.utils import timezone
+        from gst_tally.models import LocalTallyAgent
+        from nexus_auth import views
+        ag = LocalTallyAgent(tally_reachable=True, detected_serial="776776311", detected_company_name="ACME", detected_company_gstin="33ABCDE1234F1Z5",
+                             identity={"edition": "TallyPrime Silver", "license_administrator": "a@b.co"}, last_seen_at=timezone.now())
+        with mock.patch.object(views, "fingerprint", return_value="fp"), mock.patch.object(views, "fresh_discovery", return_value=None), \
+                mock.patch.object(views, "online", return_value=True), mock.patch.object(views.LocalTallyAgent.objects, "filter") as f:
+            f.return_value.order_by.return_value.first.return_value = ag
+            t = views.tally_details(views.detected_tally(mock.Mock(META={})))
+        self.assertEqual((t["serial"], t["edition"], t["license_admin"], t["company_name"], t["gstin"]), ("776776311", "Silver", "a@b.co", "ACME", "33ABCDE1234F1Z5"))
