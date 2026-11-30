@@ -62,12 +62,16 @@ class UniversalLoginTests(TestCase):
         self.assertEqual((a.status_code, a.json()["code"]), (401, "invalid_credentials"))
         self.assertEqual((b.status_code, b.json()["code"]), (403, "license_expired"))
 
-    def test_must_change_password_ticket_then_change(self):
+    def test_issued_password_logs_straight_in_no_mandatory_change(self):
         r = self.login(ok(login={**VERIFY, "must_change_password": True}))
-        self.assertEqual((r.status_code, r.json()["code"]), (403, "password_change_required"))
-        with mock.patch("nexus_universal.client.call", fake({"change_password": {"changed": True}})):
-            r2 = self.c.post("/api/nexus/password/change/", {"ticket": r.json()["ticket"], "current_password": "Tmp#1", "new_password": "NewPass#12"}, format="json")
-        self.assertEqual(r2.status_code, 200)
+        self.assertEqual(r.status_code, 200)
+        self.assertIn("access", r.json())
+
+    def test_trial_expiry_message_and_paid_activation_same_credentials(self):
+        exp = client.UniversalError(403, "LICENSE_EXPIRED", "x", {"license": {"license_type": "TRIAL"}})
+        r = self.login(ok(login=exp))
+        self.assertEqual((r.status_code, r.json()["code"], r.json()["detail"]), (403, "license_expired", "Your trial has expired. Please contact Sai Infosys to activate your license."))
+        self.assertEqual(self.login(ok()).status_code, 200)   # admin activates paid licence in Nexus -> same User ID/password, no re-registration
 
     def test_no_password_change_unless_nexus_requires(self):
         self.assertNotEqual(self.login(ok()).json().get("code"), "password_change_required")

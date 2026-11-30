@@ -30,6 +30,8 @@ def _error(e):
         return _out("Invalid User ID or password.", "invalid_credentials", 401)
     if e.code == "ACCOUNT_LOCKED":
         return _out("Too many failed attempts. Try again later.", "account_locked", 423, retry_after=(e.body or {}).get("retry_after_seconds"))
+    if e.code == "LICENSE_EXPIRED" and str(((e.body or {}).get("license") or {}).get("license_type", "")).upper() == "TRIAL":
+        return _out("Your trial has expired. Please contact Sai Infosys to activate your license.", "license_expired", 403)
     if e.code.startswith("LICENSE_"):
         return _out(e.message or "Your license is not active.", e.code.lower(), 403)
     if e.code == "unreachable":
@@ -73,8 +75,7 @@ def login(d, device):
         v = client.call("login", {"user_id": user_id, "password": password, "device_id": device_id})
     except client.UniversalError as e:
         return _error(e)
-    if v.get("must_change_password"):
-        return _ticket(user_id)
+    # No mandatory first-login password change: Nexus credentials work as issued; changing the password is voluntary (My Profile).
     if not v.get("authorized"):
         return _out("Your license is not active.", "license_inactive", 403, reason=v.get("denial_reason"))
     serial = serial_of(v)
