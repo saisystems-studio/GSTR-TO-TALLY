@@ -1,10 +1,11 @@
+import { API_ROOT } from '../../services/apiRoot.js'
 // Deliberately separate from ../../services/authApi.js -- own localStorage
 // keys so a Super Admin session and a customer session can coexist in the
 // same browser without clobbering each other (spec: Super Admin must be a
 // fully separate area). No device-trust/license concept applies here (that
 // is a customer-app-only flow), so this stays much thinner than authApi.js.
 
-const AUTH_BASE = '/api/superadmin/auth'
+const AUTH_BASE = `${API_ROOT}/api/superadmin/auth`
 const ACCESS_KEY = 'sa-access-token'
 const REFRESH_KEY = 'sa-refresh-token'
 export const SA_SESSION_EXPIRED_EVENT = 'sa-session-expired'

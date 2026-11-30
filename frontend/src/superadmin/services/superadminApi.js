@@ -1,6 +1,7 @@
+import { API_ROOT } from '../../services/apiRoot.js'
 import { authenticatedFetch } from './superadminAuthApi.js'
 
-const BASE = '/api/superadmin'
+const BASE = `${API_ROOT}/api/superadmin`
 
 async function request(path, options = {}) {
   const response = await authenticatedFetch(`${BASE}${path}`, options)

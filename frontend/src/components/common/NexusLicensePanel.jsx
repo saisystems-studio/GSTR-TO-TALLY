@@ -1,3 +1,4 @@
+import { API_ROOT } from '../../services/apiRoot.js'
 import { useEffect, useState } from 'react'
 import { authenticatedFetch } from '../../services/authApi.js'
 
@@ -10,7 +11,7 @@ export default function NexusLicensePanel({ user }) {
   const [error, setError] = useState('')
   useEffect(() => {
     let alive = true
-    authenticatedFetch('/api/nexus/license/').then(async response => {
+    authenticatedFetch(`${API_ROOT}/api/nexus/license/`).then(async response => {
       const body = await response.json().catch(() => ({}))
       if (!alive) return
       if (response.ok) setLic(body); else setError(body.detail || 'License status unavailable.')
