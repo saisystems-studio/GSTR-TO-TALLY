@@ -3,6 +3,7 @@ from unittest import mock
 from django.core.cache import cache
 from django.test import TestCase, override_settings
 from rest_framework.test import APIClient
+from nexus_universal import session as session_mod
 
 from nexus_auth import service
 from nexus_auth.client import NexusError
@@ -89,6 +90,28 @@ class UniversalLoginTests(TestCase):
             r2 = self.c.post("/api/nexus/login/", {"user_id": "900000001", "password": "Tmp#1", "device": DEV, "confirm_transfer": True}, format="json")
         self.assertEqual(r2.status_code, 200)
         self.assertTrue(seen["device_authorize"]["confirm_transfer"])
+
+    def test_ok_revokes_previous_device_and_denies_it_afterwards(self):
+        from django.contrib.auth import get_user_model
+        from nexus_auth import service
+        u = get_user_model().objects.create(username="nexus_123456789")
+        old = NexusLink.objects.create(user=u, nexus_user_id="123456789", client_device_id="OLD", license={"authorized": True, "universal": True},
+                                       token_enc=service.encrypt("nxt_old"), last_checked_at=None)
+        resp = {**ok(), "device_authorize": {**AUTH, "revoked_sessions": [7], "transferred": True}}
+        with mock.patch("nexus_universal.client.call", fake(resp)):
+            r = self.c.post("/api/nexus/login/", {"user_id": "900000001", "password": "p", "device": DEV, "confirm_transfer": True}, format="json")
+        self.assertEqual(r.status_code, 200)   # OK is a transfer, never handled as Cancel
+        old.refresh_from_db()
+        self.assertEqual(old.revoked_reason, "device_replaced")
+        self.assertEqual(old.token_enc, "")    # the previous device holds no usable session any more
+        self.assertFalse(session_mod.revalidate(old, max_age=0))
+
+    def test_cancel_keeps_previous_session_and_stays_on_login(self):
+        seen = {}
+        with mock.patch("nexus_universal.client.call", fake(ok(device_authorize={"status": "CANCELLED", "transferred": False}), seen)):
+            r = self.c.post("/api/nexus/login/", {"user_id": "900000001", "password": "p", "device": DEV, "confirm_transfer": False}, format="json")
+        self.assertEqual((r.status_code, r.json()["code"]), (409, "transfer_cancelled"))
+        self.assertFalse(NexusLink.objects.filter(client_device_id="DEV1").exists())
 
     def test_inactive_returned_session_rejected(self):
         r = self.login(ok(session_introspect={"active": False, "reason": "revoked"}))
