@@ -99,7 +99,31 @@ def _read_license_info_param(client, param):
     return result, text, True, "" if result else f"{param} returned an empty value."
 
 
+def _read_from_heartbeat():
+    """Production (Connector relay): the licence identity comes from the Connector's FRESH, verified heartbeat (it already reads the
+    serial, edition and administrator locally), not from six sequential relay round trips that each wait for a Connector poll. Anything
+    the heartbeat does not carry stays blank; TSS is never inferred."""
+    from gst_tally.connector import online
+    from gst_tally.connector_context import current_agent
+    agent = current_agent.get()
+    if agent is not None:
+        agent.refresh_from_db()
+    if not agent or not online(agent) or not agent.tally_reachable:
+        return _unavailable("The Connector is not reporting a live TallyPrime. Start the Connector and TallyPrime, then retry.", "connector heartbeat is stale or Tally is unreachable")
+    serial = str(agent.detected_serial or "").strip()
+    if not serial:
+        return _unavailable("Tally did not return a license serial number for the active instance.", "heartbeat carries no serial")
+    identity = agent.identity or {}
+    edition = {"TallyPrime Gold": "Gold", "TallyPrime Silver": "Silver"}.get(str(identity.get("edition", "")), "")
+    return {"license_available": True, "serial_number": serial, "edition": edition, "tally_software_services": "",
+            "license_administrator": str(identity.get("license_administrator", "")),
+            "license_verified": None, "license_error": None, "license_error_detail": "", "message": ""}
+
+
 def read_tally_license(client=None):
+    from django.conf import settings
+    if getattr(settings, "TALLY_LOCAL_AGENT_REQUIRED", False):
+        return _read_from_heartbeat()
     """Return the normalized license shape:
 
     ``{license_available, serial_number, edition, tally_software_services,

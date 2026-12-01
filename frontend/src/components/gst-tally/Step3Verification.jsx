@@ -12,9 +12,12 @@ const LOCAL_HEALTH_URL = import.meta.env.VITE_CONNECTOR_HEALTH_URL || 'http://12
 function useLocalConnector(active) {
   const [local, setLocal] = useState(null)
   const seq = useRef(0)
+  const inFlight = useRef(null)   // never overlap loopback health reads: a second caller shares the pending one
   const read = useCallback(() => {
+    if (inFlight.current) return inFlight.current
     const mine = ++seq.current
-    return fetch(LOCAL_HEALTH_URL, { cache: 'no-store' }).then(r => r.json()).then(h => { const fresh = h?.app === 'GSTR2TallyConnector' ? h : null; if (mine === seq.current) setLocal(fresh); return fresh }).catch(() => { if (mine === seq.current) setLocal(null); return null })
+    inFlight.current = fetch(LOCAL_HEALTH_URL, { cache: 'no-store' }).then(r => r.json()).then(h => { const fresh = h?.app === 'GSTR2TallyConnector' ? h : null; if (mine === seq.current) setLocal(fresh); return fresh }).catch(() => { if (mine === seq.current) setLocal(null); return null }).finally(() => { inFlight.current = null })
+    return inFlight.current
   }, [])
   useEffect(() => {
     if (!active) return undefined
