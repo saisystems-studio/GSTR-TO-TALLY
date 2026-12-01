@@ -1,17 +1,22 @@
 """Real Connector 1.3.1 loopback server against the real API: rediscovery from another browser and account switch."""
 import hashlib
+import io
 import json
 import sys
+import tempfile
 import threading
 import unittest
 import urllib.error
 import urllib.request
+from datetime import timedelta
 from pathlib import Path
+from unittest import mock
 from http.server import ThreadingHTTPServer
 
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
 from django.test import TestCase
+from django.utils import timezone
 from rest_framework.test import APIClient
 
 from gst_tally.models import LicensedDevice, LocalTallyAgent, ProductLicense
@@ -103,6 +108,44 @@ class RelinkTests(TestCase):
     def test_revoked_device_is_not_relinked(self):
         LicensedDevice.objects.filter(pk=self.agents[0].device_id).update(status="REVOKED")
         self.assertEqual(self.relink(0).json()["code"], "DEVICE_NOT_AUTHORIZED")
+
+    def presence(self, body, fp="fresh-profile"):
+        return APIClient().post("/api/nexus/connector/presence/", body, format="json", HTTP_X_DEVICE_FINGERPRINT=fp)
+
+    def test_new_customer_can_register_on_a_pc_whose_connector_is_already_paired(self):
+        LocalTallyAgent.objects.filter(pk=self.agents[0].pk).update(tally_reachable=True, last_seen_at=timezone.now(), detected_serial="799999999")
+        detect = lambda fp: APIClient().get("/api/nexus/tally/detect/", HTTP_X_DEVICE_FINGERPRINT=fp).json()
+        self.assertFalse(detect("fresh-profile")["detected"])
+        challenge = self.presence({}).json()["challenge"]
+        link = self.local(f"/health?challenge={challenge}")[1]["link"]
+        self.assertEqual(self.presence({"challenge": challenge, **link}, "another-browser").status_code, 400)
+        challenge = self.presence({}).json()["challenge"]
+        link = self.local(f"/health?challenge={challenge}")[1]["link"]
+        self.assertEqual(self.presence({"challenge": challenge, **link}).status_code, 200)
+        self.assertEqual(detect("fresh-profile")["tally_serial"], "799999999")
+        self.assertFalse(detect("another-browser")["detected"])
+        self.assertEqual(LocalTallyAgent.objects.get(pk=self.agents[0].pk).browser_device, "old-0")   # no access granted
+        LocalTallyAgent.objects.filter(pk=self.agents[0].pk).update(last_seen_at=timezone.now() - timedelta(minutes=5))
+        self.assertFalse(detect("fresh-profile")["detected"])   # never a stale serial
+
+    def test_presence_needs_the_connectors_answer(self):
+        challenge = self.presence({}).json()["challenge"]
+        self.assertEqual(self.presence({"challenge": challenge, "agent_id": self.agents[0].pk, "signature": "0" * 64}).status_code, 403)
+
+    def test_connector_renews_only_a_definitely_refused_credential(self):
+        def refusal(code, body):
+            return urllib.error.HTTPError("u", code, "x", {}, io.BytesIO(body))
+        self.assertTrue(app.credential_denied(refusal(401, b'{"detail":"Invalid connector credential."}')))
+        for code, body in ((401, b"<html>proxy</html>"), (403, b"Invalid connector credential"), (502, b"")):
+            self.assertFalse(app.credential_denied(refusal(code, body)))
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(app, "CONFIG_PATH", Path(folder) / "credentials.dat"):
+            config = {"installation_id": "abcdefgh-1", "token": "t", "scope": {"agent_id": 1}}
+            app.HB["denied"] = 99
+            app.start_new_pairing(config, "test")
+            self.assertEqual((set(config), app.HB["denied"]), ({"installation_id"}, 0))
+            self.assertNotEqual(config["installation_id"], "abcdefgh-1")
+            kept = json.loads(app.unprotect((Path(folder) / "credentials.abcdefgh.bak").read_bytes()))
+            self.assertEqual(kept["token"], "t")
 
     def test_unlicensed_account_cannot_switch_the_pc(self):
         r = self.relink(1)

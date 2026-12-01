@@ -6,6 +6,7 @@ urlpatterns = [
     path("config/", v.ConfigView.as_view()),
     path("tally/detect/", v.DetectSerialView.as_view()),
     path("connector/pair/", v.ConnectorPairView.as_view()),
+    path("connector/presence/", v.ConnectorPresenceView.as_view()),
     path("connector/discovery/", v.ConnectorDiscoveryView.as_view()),
     path("register/", v.RegisterView.as_view()),
     path("login/", v.LoginView.as_view()),

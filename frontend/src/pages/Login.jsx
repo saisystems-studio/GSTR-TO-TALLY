@@ -7,6 +7,8 @@ import * as nexus from '../services/nexusApi.js'
 import { registrationOutcome } from '../utils/registrationOutcome.js'
 import ConfirmDialog from '../components/common/ConfirmDialog.jsx'
 import { classifyLocalHealth } from '../utils/connectorHealth.js'
+import { relinkConnector } from '../utils/connectorLink.js'
+import { LOCAL_NETWORK_HELP, localNetworkPermission, probeTimeout } from '../utils/localNetwork.js'
 import '../styles/gst-tally.css'
 
 // The Connector answers on loopback only to the configured web origin (local dev origins or the HTTPS site).
@@ -15,7 +17,7 @@ const CONNECTOR_HEALTH_URL = import.meta.env.VITE_CONNECTOR_HEALTH_URL || 'http:
 const CONNECTOR_DOWNLOAD_URL = '/gstr2tally/downloads/GSTR2TallyConnectorSetup.exe'
 async function probeConnector() {
   const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), 1500)
+  const timer = setTimeout(() => controller.abort(), await probeTimeout())
   try {
     const response = await fetch(CONNECTOR_HEALTH_URL, { signal: controller.signal, cache: 'no-store' })
     const data = response.ok ? await response.json() : null
@@ -25,6 +27,7 @@ async function probeConnector() {
 // When the normal (CORS) probe fails, an opaque no-cors request tells "something is listening but this origin is not
 // allowed" (it succeeds, unreadable) apart from "nothing is listening" (it fails: connection refused).
 async function connectorListening() {
+  if (LOCAL_NETWORK_HELP[await localNetworkPermission()]) return false   // not decided or refused by the user: nothing to learn
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), 1500)
   try { await fetch(CONNECTOR_HEALTH_URL, { mode: 'no-cors', signal: controller.signal, cache: 'no-store' }); return true } catch { return false } finally { clearTimeout(timer) }
@@ -35,6 +38,8 @@ let detectInFlight = null
 // Pairing is attempted ONCE per enrollment per page load (success or failure): a 400 is never retried, and React
 // StrictMode's double effects / poll ticks cannot re-send it. A 429 starts a cooldown during which NO request is sent.
 const pairAttempted = new Set()
+let presenceTried = false
+let presenceFailure = ''
 const pairRejected = new Map()   // enrollment -> server's reason: never re-sent automatically, only by a Retry click or for a new enrollment
 const permanentRejection = error => error?.status >= 400 && error.status < 500 && ![408, 429].includes(error.status)
 let throttledUntil = 0
@@ -84,10 +89,26 @@ async function detectWithHealth(health, blocked = false) {
     return { detected: false, code: 'api_error', message: `Cannot reach the GSTR2Tally server: ${error.message || 'network error'}. Retry.` }
   }
   if (result.detected) return result
+  // Already paired on this PC (earlier account, reinstall, other browser): it proves it is here so its Tally serial can be shown.
+  if (health?.paired && !presenceTried) {
+    presenceTried = true
+    try {
+      await relinkConnector(nexus.connectorPresence, CONNECTOR_HEALTH_URL)
+      result = await nexus.detectTallySerial()
+      if (result.detected) return result
+    } catch (error) {
+      if (noteThrottle(error)) return throttledResult()
+      if (!permanentRejection(error) && error?.code !== 'CONNECTOR_UPDATE_REQUIRED') presenceTried = false
+      presenceFailure = error?.message || ''
+    }
+  }
+  if (health?.paired && presenceFailure) return { ...result, code: 'connector_paired', message: presenceFailure }
   if (!health && blocked) {
     return { ...result, code: 'browser_blocked', message: `Browser Connection Blocked: the Connector is running on this PC but does not allow this website address (${window.location.origin}). Open GSTR2Tally from its authorized address and retry.` }
   }
   if (!health) {
+    const help = LOCAL_NETWORK_HELP[await localNetworkPermission()]
+    if (help) return { ...result, code: 'browser_permission', message: help }
     return { ...result, code: 'connector_offline', message: 'Connector Offline: nothing is listening on this PC. Start the GSTR2Tally Connector (or install it) and retry.' }
   }
   // Health succeeded: never report the Connector as not running. Use what it actually read from TallyPrime.
@@ -435,7 +456,7 @@ export default function Login({ onLogin, notice }) {
               {!tally.detected && tally.code === 'awaiting_server' && <p className="serial-local" role="status">Detected locally. Not yet verified by the server.</p>}
             </Field>}
             {nexusOn && !tally.detected && <p className="auth-switch serial-actions">
-              <button type="button" onClick={() => { pairAttempted.clear(); pairRejected.clear(); detectSerial() }} disabled={cooldown > 0}>{cooldown > 0 ? `Retry in ${cooldown}s` : 'Retry'}</button>
+              <button type="button" onClick={() => { pairAttempted.clear(); pairRejected.clear(); presenceTried = false; presenceFailure = ''; detectSerial() }} disabled={cooldown > 0}>{cooldown > 0 ? `Retry in ${cooldown}s` : 'Retry'}</button>
               {!tally.connector_running && installStarted && <span className="serial-install-hint">Run the installer, then keep this page open — it will detect TallyPrime automatically.</span>}
             </p>}
             {!nexusOn && <PasswordField label="Password" name="password" value={register.password} visible={showPassword} onVisible={() => setShowPassword(value => !value)} onChange={updateRegister} error={errors.password} autoComplete="new-password" icon={<LockIcon />} />}
