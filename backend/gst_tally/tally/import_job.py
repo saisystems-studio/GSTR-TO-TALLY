@@ -74,6 +74,7 @@ def serialize_job(job):
         "pause_requested": job.pause_requested,
         "total": job.total, "processed": job.processed, "imported": job.imported - _already_imported(job),
         "already_imported": _already_imported(job),
+        "stage": str((job.result or {}).get("stage") or "") if job.status in ACTIVE_STATUSES and isinstance(job.result, dict) else "",
         "failed": job.failed, "verification_pending": job.verification_pending,
         "skipped": job.skipped, "current_invoice": job.current_invoice,
         "started_at": job.started_at.isoformat() if job.started_at else None,
@@ -169,19 +170,21 @@ def _make_progress_callback(job_id):
     import_batch loop. Cheap DB update only (no Tally I/O of its own);
     exceptions here must never abort the real import, so callers already wrap
     this in try/except (see import_batch)."""
-    last_update = [0.0]
+    last_update, last_stage = [0.0], [""]
 
-    def _callback(processed, total, results_so_far, current_invoice):
+    def _callback(processed, total, results_so_far, current_invoice, stage=""):
         now = time.monotonic()
         interval = max(0.0, float(getattr(settings, "TALLY_IMPORT_PROGRESS_INTERVAL", 0.25)))
-        if processed != total and now - last_update[0] < interval:
+        changed = bool(stage) and stage != last_stage[0]   # a new stage or a confirmed batch is always shown
+        if not changed and processed != total and now - last_update[0] < interval:
             return
+        last_stage[0] = stage or last_stage[0]
         last_update[0] = now
         imported, failed, pending, skipped = _counts_from_results(results_so_far)
         processed = min(total, imported + failed + pending + skipped)
         live_already = sum(1 for row in results_so_far if row.get("status") == "Already Imported")
         TallyImportJob.objects.filter(job_id=job_id).update(
-            result={"live_already_imported": live_already},
+            result={"live_already_imported": live_already, "stage": last_stage[0]},
             status="VERIFYING" if current_invoice == "" and processed == total and total else "RUNNING",
             total=total, processed=processed, imported=imported, failed=failed,
             verification_pending=pending, skipped=skipped, current_invoice=current_invoice,
