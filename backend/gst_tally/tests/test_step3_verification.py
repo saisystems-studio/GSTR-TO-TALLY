@@ -140,3 +140,38 @@ class LicenseOwnershipTests(TestCase):
         result = self.verify(self.other)
         self.assertFalse(result['ready'])
         self.assertIn('DEVICE_NOT_AUTHORIZED', [e['code'] for e in result['errors']])
+
+
+class Step3ConnectorSnapshotTests(Step3AcceptanceTests):
+    """Connector snapshots carry can_import=False until the device/licence record is verified; the company check must not depend on it."""
+    def snap(self, gstin=None, **extra):
+        base = {'read_connected': True, 'can_import': False, 'company_open': True, 'company_name': 'Current Company',
+                'company_gstin': self.batch.company_gstin if gstin is None else gstin}
+        with patch('gst_tally.services.product_license.step3_connection_check', return_value={**base, **extra}), \
+             patch('gst_tally.services.product_license.read_tally_license', return_value={'license_available': True, 'serial_number': 'TEST-SERIAL'}):
+            return pre_import_security_check(self.batch, self.user, device_fingerprint='PC-A', device_name='PC-A')
+
+    def codes(self, result):
+        return {e['code'] for e in result['errors']}
+
+    def test_open_matching_company_with_can_import_false_is_not_a_mismatch_or_pending(self):
+        r = self.snap()
+        self.assertNotIn('COMPANY_GSTIN_MISMATCH', self.codes(r))
+        self.assertNotIn('TALLY_NOT_CONNECTED', self.codes(r))
+        self.assertTrue(r['ready'], r['errors'])
+
+    def test_genuine_gstin_mismatch_still_blocks(self):
+        r = self.snap(gstin='29AAAAA0000A1Z5')
+        self.assertFalse(r['ready'])
+        self.assertIn('COMPANY_GSTIN_MISMATCH', self.codes(r))
+
+    def test_disconnected_reports_not_connected_not_a_gstin_mismatch(self):
+        r = self.snap(read_connected=False, company_open=False, company_gstin='')
+        self.assertFalse(r['ready'])
+        self.assertIn('TALLY_NOT_CONNECTED', self.codes(r))
+        self.assertNotIn('COMPANY_GSTIN_MISMATCH', self.codes(r))
+
+    def test_connected_but_no_company_open_is_not_ready(self):
+        r = self.snap(company_open=False, company_gstin='')
+        self.assertFalse(r['ready'])
+        self.assertIn('TALLY_NOT_CONNECTED', self.codes(r))
