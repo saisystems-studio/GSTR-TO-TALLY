@@ -45,6 +45,7 @@ import { finalImportToast } from '../utils/importOutcome'
 import { licenseFailureUi } from '../utils/licenseSecurityUi'
 import { getProcessingStage, getProcessingVisualMode, PROCESSING_READY_COMPLETE_MS } from '../utils/processingAnimation'
 import { relinkConnector, switchConnectorAccount } from '../utils/connectorLink'
+import { LOCAL_NETWORK_HELP, localNetworkPermission, probeTimeout } from '../utils/localNetwork'
 import { liveTallyText } from '../utils/liveTally'
 import { masterProgressText, waitForMasterJob } from '../utils/masterJob'
 import { buildPrepState, canStartImport, companyDetailsReadiness, confirmMastersReadiness, defaultFileFormat, detectFileFormat, fileFormatExtension, filterMastersRows, isTallyConnectionReady, mastersSummaryFromRows, normalizeCompanyVerificationResult, readyBreakdownText, searchMastersRows, shouldAutoStartImport, tallyConnectionErrorMessage, FILE_FORMATS, fileFormatAccept } from '../utils/workflowState'
@@ -972,14 +973,17 @@ function useConnectorHealth() {
   const [health, setHealth] = useState(null)
   useEffect(() => {
     let cancelled = false
+    let probing = false
     const probe = async () => {
+      if (probing) return
+      probing = true
       const controller = new AbortController()
-      const timer = window.setTimeout(() => controller.abort(), 1500)
+      const timer = window.setTimeout(() => controller.abort(), await probeTimeout())
       try {
         const response = await fetch(CONNECTOR_HEALTH_URL, { signal: controller.signal, cache: 'no-store' })
         const data = response.ok ? await response.json() : null
         if (!cancelled) setHealth(data?.app === 'GSTR2TallyConnector' ? data : null)
-      } catch { if (!cancelled) setHealth(null) } finally { window.clearTimeout(timer) }
+      } catch { if (!cancelled) setHealth(null) } finally { window.clearTimeout(timer); probing = false }
     }
     probe()
     const id = window.setInterval(probe, 5000)
@@ -1110,6 +1114,8 @@ function TallyConnectionIndicator({ status }) {
 
 function ConnectorStatusPanel({ status, state, health, connected, licenseBlocked, pairing, onPair, onRetry }) {
   const [downloadStarted, setDownloadStarted] = useState(false)
+  const [permissionHelp, setPermissionHelp] = useState('')
+  useEffect(() => { if (state === 'missing') localNetworkPermission().then(value => setPermissionHelp(LOCAL_NETWORK_HELP[value] || '')) }, [state])
   const downloadUrl = status?.download_url || '/gstr2tally/downloads/GSTR2TallyConnectorSetup.exe'
   const button = (label, onClick) => <button type="button" className="connector-download-button" onClick={onClick}>{label}</button>
   if (connected) {
@@ -1121,6 +1127,7 @@ function ConnectorStatusPanel({ status, state, health, connected, licenseBlocked
   if (state === 'missing') {
     return <section className="connector-required-card" role="status" aria-live="polite">
       <strong>Connector Not Detected</strong>
+      {permissionHelp && <p role="alert">{permissionHelp}</p>}
       <p>{downloadStarted ? 'Open the downloaded setup and click Install. This page detects it automatically.' : 'Install the GSTR2Tally Connector to link TallyPrime.'}</p>
       <a className="connector-download-button" href={downloadUrl} download onClick={() => setDownloadStarted(true)}>Download Connector</a>
     </section>

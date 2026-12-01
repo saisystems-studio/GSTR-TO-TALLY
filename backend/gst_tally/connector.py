@@ -223,6 +223,29 @@ class PairView(APIView):
         return Response({'paired': True})
 
 
+def link_signature(agent, purpose, challenge):
+    return hmac.new(agent.token_hash.encode(), f'{purpose}|{challenge}'.encode(), hashlib.sha256).hexdigest()
+
+
+def link_proof(request, slot):
+    """(agent, challenge, None) when the Connector on this PC answered this caller's single-use challenge, else (None, '', response)."""
+    challenge = str(request.data.get('challenge', ''))
+    if not challenge:
+        challenge = secrets.token_urlsafe(32)
+        cache.set(slot, challenge, 120)
+        return None, '', Response({'challenge': challenge})
+    expected = cache.get(slot)
+    cache.delete(slot)
+    if not expected or not hmac.compare_digest(expected.encode(), challenge.encode()):
+        return None, '', Response({'code': 'CHALLENGE_EXPIRED', 'detail': 'The Connector check expired. Retry.'}, status=400)
+    agent = LocalTallyAgent.objects.select_related('device__license__customer').filter(
+        pk=request.data.get('agent_id') if str(request.data.get('agent_id', '')).isdigit() else 0).first()
+    if not agent or not hmac.compare_digest(link_signature(agent, 'relink', challenge).encode(), str(request.data.get('signature', '')).encode()):
+        return None, '', Response({'code': 'CONNECTOR_PROOF_INVALID', 'detail': "This Connector's pairing is no longer valid on the server. "
+                                   'It renews itself within about two minutes (Connector 1.3.2), then retry.'}, status=403)
+    return agent, challenge, None
+
+
 class RelinkView(APIView):
     """Rediscovery of an already paired Connector by another browser on its PC. The Connector, reachable only over that PC's
     loopback, answers a single-use challenge with its pairing credential; the signed-in account must own the device."""
@@ -231,20 +254,10 @@ class RelinkView(APIView):
         fp = fingerprint(request)
         if not fp:
             raise ValidationError('This browser could not be identified. Reload the page and try again.')
-        challenge, slot = str(request.data.get('challenge', '')), f'relink:{request.user.pk}:{digest(fp)}'
-        if not challenge:
-            challenge = secrets.token_urlsafe(32)
-            cache.set(slot, challenge, 120)
-            return Response({'challenge': challenge})
-        expected = cache.get(slot)
-        cache.delete(slot)
-        if not expected or not hmac.compare_digest(expected.encode(), challenge.encode()):
-            return Response({'code': 'CHALLENGE_EXPIRED', 'detail': 'The Connector check expired. Retry.'}, status=400)
-        agent = LocalTallyAgent.objects.select_related('device__license__customer').filter(
-            pk=request.data.get('agent_id') if str(request.data.get('agent_id', '')).isdigit() else 0).first()
-        sign = lambda purpose: hmac.new(agent.token_hash.encode(), f'{purpose}|{challenge}'.encode(), hashlib.sha256).hexdigest()
-        if not agent or not hmac.compare_digest(sign('relink').encode(), str(request.data.get('signature', '')).encode()):
-            return Response({'code': 'CONNECTOR_PROOF_INVALID', 'detail': 'This Connector\'s pairing is no longer valid on the server.'}, status=403)
+        agent, challenge, refused = link_proof(request, f'relink:{request.user.pk}:{digest(fp)}')
+        if refused is not None or agent is None:
+            return refused
+        sign = lambda purpose: link_signature(agent, purpose, challenge)
         if agent.device.license.customer_id != request.user.pk:
             allowed = serial_authorized(request.user, agent.detected_serial)
             return Response({'code': 'CONNECTOR_OTHER_ACCOUNT', 'can_switch': allowed,

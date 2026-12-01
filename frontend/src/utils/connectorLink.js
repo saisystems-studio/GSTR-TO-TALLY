@@ -4,7 +4,7 @@ export async function relinkConnector(api, healthUrl, fetcher = fetch) {
   const { challenge } = await api({})
   const response = await fetcher(`${healthUrl}?challenge=${encodeURIComponent(challenge)}`, { cache: 'no-store' })
   const health = response.ok ? await response.json() : null
-  if (!health?.link) throw Object.assign(new Error('This PC\'s Connector is paired, but not with this browser. Update the Connector to version 1.3.1 to reconnect automatically.'), { code: 'CONNECTOR_UPDATE_REQUIRED' })
+  if (!health?.link) throw Object.assign(new Error('This PC\'s Connector is paired, but not with this browser. Download and install the latest Connector over the present one to reconnect automatically.'), { code: 'CONNECTOR_UPDATE_REQUIRED' })
   return api({ challenge, ...health.link })
 }
 
