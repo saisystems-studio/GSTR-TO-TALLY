@@ -6,6 +6,7 @@ import { normalizeContactNumber, normalizeLoginIdentifier, validateLogin, valida
 import * as nexus from '../services/nexusApi.js'
 import { registrationOutcome } from '../utils/registrationOutcome.js'
 import ConfirmDialog from '../components/common/ConfirmDialog.jsx'
+import ConnectorDownload from '../components/common/ConnectorDownload.jsx'
 import { classifyLocalHealth } from '../utils/connectorHealth.js'
 import { relinkConnector } from '../utils/connectorLink.js'
 import { LOCAL_NETWORK_HELP, localNetworkPermission, probeTimeout } from '../utils/localNetwork.js'
@@ -13,8 +14,6 @@ import '../styles/gst-tally.css'
 
 // The Connector answers on loopback only to the configured web origin (local dev origins or the HTTPS site).
 const CONNECTOR_HEALTH_URL = import.meta.env.VITE_CONNECTOR_HEALTH_URL || 'http://127.0.0.1:47831/health'
-// Public static installer (no login needed); same path the import page uses.
-const CONNECTOR_DOWNLOAD_URL = '/gstr2tally/downloads/GSTR2TallyConnectorSetup.exe'
 async function probeConnector() {
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), await probeTimeout())
@@ -446,7 +445,7 @@ export default function Login({ onLogin, notice }) {
               </div>
             </div>
             {/* Always offered to new users on the web; the desktop build already contains the Connector. */}
-            {!import.meta.env.VITE_BACKEND_ORIGIN && <a className="connector-download-button" data-testid="download-connector" href={CONNECTOR_DOWNLOAD_URL} download onClick={() => setInstallStarted(true)}>Download Connector</a>}
+            <ConnectorDownload onClick={() => setInstallStarted(true)} />
             <Field label="Full Name" error={errors.full_name} icon={<UserIcon />}><input name="full_name" placeholder="Enter full name" value={register.full_name} onChange={updateRegister} autoComplete="name" /></Field>
             <Field label="Email" error={errors.email} icon={<MailIcon />}><input name="email" type="email" placeholder="Enter email address" value={register.email} onChange={updateRegister} autoComplete="email" /></Field>
             <Field label="Contact Number" error={errors.contact_number || errors.phone_number} icon={<PhoneIcon />}><input name="contact_number" inputMode="numeric" placeholder="Enter 10 digit mobile number" maxLength={10} value={register.contact_number} onChange={updateRegister} autoComplete="tel" /></Field>

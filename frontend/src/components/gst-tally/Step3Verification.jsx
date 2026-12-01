@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import LoadingButton from '../common/LoadingButton'
+import ConnectorDownload from '../common/ConnectorDownload.jsx'
 import DeviceTransferDialog from './DeviceTransferDialog'
 import { pairConnectorEnrollment } from '../../services/gstTallyApi'
 import { awaitPairingConfirmed, REASONS } from '../../utils/pairingState'
@@ -92,7 +93,7 @@ export default function Step3Verification({ companyInfo, companyResult, licenseR
           {licenseResult && local && local.paired === false && <LoadingButton className="step3-primary" loading={pairBusy} disabled={!local.enrollment} onClick={pairConnector}>Pair Connector</LoadingButton>}
           {licenseResult && !local && !licenseResult.tally_connected && <>
             <button className="step3-secondary" onClick={startConnector}>Start Connector</button>
-            <a className="step3-secondary" href="/gstr2tally/downloads/GSTR2TallyConnectorSetup.exe" download>Download Connector</a>
+            <ConnectorDownload className="step3-secondary" />
           </>}
           <button className="step3-secondary" onClick={() => setVisible(false)}>Close</button>
           {!needsPick && !complete && <LoadingButton className="step3-primary" onClick={onRetryLicense}>Retry Verification</LoadingButton>}

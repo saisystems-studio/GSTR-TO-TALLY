@@ -45,6 +45,7 @@ import { finalImportToast } from '../utils/importOutcome'
 import { licenseFailureUi } from '../utils/licenseSecurityUi'
 import { getProcessingStage, getProcessingVisualMode, PROCESSING_READY_COMPLETE_MS } from '../utils/processingAnimation'
 import { relinkConnector, switchConnectorAccount } from '../utils/connectorLink'
+import ConnectorDownload from '../components/common/ConnectorDownload.jsx'
 import { LOCAL_NETWORK_HELP, localNetworkPermission } from '../utils/localNetwork'
 import { CONNECTOR_HEALTH_URL, connectorMonitor, startConnector, useConnectorHealth } from '../utils/connectorMonitor'
 import { liveTallyText } from '../utils/liveTally'
@@ -1081,7 +1082,7 @@ function TallyConnectionIndicator({ status }) {
           <strong>{link.code === 'CONNECTOR_OTHER_ACCOUNT' ? 'Connector Paired With Another Account' : 'Reconnect This Browser'}</strong>
           <p>{link.error}</p>
           {link.ticket && <button type="button" className="connector-download-button" onClick={switchAccount}>Switch This PC to My Account</button>}
-          {link.code === 'CONNECTOR_UPDATE_REQUIRED' && <a className="connector-download-button" href={status?.download_url || '/gstr2tally/downloads/GSTR2TallyConnectorSetup.exe'} download>Download Connector</a>}
+          {link.code === 'CONNECTOR_UPDATE_REQUIRED' && <ConnectorDownload />}
           <button type="button" className="connector-download-button" onClick={relink}>Retry</button>
         </section>}
         <ConnectorStatusPanel status={status} state={state} health={health} connected={connected} licenseBlocked={licenseBlocked}
@@ -1095,7 +1096,6 @@ function ConnectorStatusPanel({ status, state, health, connected, licenseBlocked
   const [downloadStarted, setDownloadStarted] = useState(false)
   const [permissionHelp, setPermissionHelp] = useState('')
   useEffect(() => { if (state === 'missing') localNetworkPermission().then(value => setPermissionHelp(LOCAL_NETWORK_HELP[value] || '')) }, [state])
-  const downloadUrl = status?.download_url || '/gstr2tally/downloads/GSTR2TallyConnectorSetup.exe'
   const button = (label, onClick) => <button type="button" className="connector-download-button" onClick={onClick}>{label}</button>
   if (connected) {
     return <section className="connector-required-card connector-success" role="status" aria-live="polite">
@@ -1110,7 +1110,7 @@ function ConnectorStatusPanel({ status, state, health, connected, licenseBlocked
       {permissionHelp && <p role="alert">{permissionHelp}</p>}
       <p>{downloadStarted ? 'Open the downloaded setup and click Install. This page detects it automatically.' : 'Already installed on this PC? Start it. Otherwise download and install the GSTR2Tally Connector.'}</p>
       {button('Start Connector', startConnector)}
-      <a className="connector-download-button" href={downloadUrl} download onClick={() => setDownloadStarted(true)}>Download Connector</a>
+      <ConnectorDownload onClick={() => setDownloadStarted(true)} />
     </section>
   }
   if (state === 'stopped') {
@@ -1119,7 +1119,7 @@ function ConnectorStatusPanel({ status, state, health, connected, licenseBlocked
       <p>The Connector paired with this browser is not reporting. Start it here or from the Windows Start Menu; this page reconnects automatically.</p>
       {button('Start Connector', startConnector)}
       {button('Reconnect', onRetry)}
-      <a className="connector-download-button" href={downloadUrl} download>Download Connector</a>
+      <ConnectorDownload />
     </section>
   }
   if (licenseBlocked) {
