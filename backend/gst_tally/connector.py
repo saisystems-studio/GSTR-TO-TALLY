@@ -165,13 +165,28 @@ def serial_authorized(user, serial):
         license_allowed(row) for row in ProductLicense.objects.filter(customer=user, licensed_tally_serial=serial)) if user and serial else False
 
 
-def may_take_over_pending(row, user):
-    """A pairing that was started but never completed (nothing was linked, no device exists) may be taken over only by an
-    account authorised for the very Tally serial this Connector reports now, and never from an account that also is."""
+PAIRING_ABANDONED_SECONDS = 900
+
+
+def pending_takeover_refusal(row, user):
+    """'' when ``user`` may take over a pairing that was started but never completed (nothing was linked, no device exists):
+    the account must be authorised for the very Tally serial this Connector reports now, and the present holder must be
+    another browser of the same account, not authorised for that serial, or idle for 15 minutes. Otherwise the reason."""
     from nexus_auth.models import ConnectorDiscovery
     found = ConnectorDiscovery.objects.filter(enrollment=row, tally_reachable=True, last_seen_at__gt=timezone.now() - timedelta(minutes=2)).first()
-    serial = found.serial if found else ''
-    return bool(serial and serial_authorized(user, serial) and (row.owner_id == user.pk or not serial_authorized(row.owner, serial)))
+    if not (found and found.serial):
+        return 'TALLY_SERIAL_UNAVAILABLE'
+    if not serial_authorized(user, found.serial):
+        return 'ACCOUNT_NOT_AUTHORIZED'
+    if row.owner_id == user.pk or not serial_authorized(row.owner, found.serial):
+        return ''
+    return 'PAIRING_IN_PROGRESS' if cache.get(f'pair-bound:{row.enrollment_id}') else ''
+
+
+TAKEOVER_REFUSALS = {
+    'TALLY_SERIAL_UNAVAILABLE': 'Open TallyPrime on this PC, wait a few seconds, then click Pair Connector.',
+    'ACCOUNT_NOT_AUTHORIZED': 'Your account is not registered for the Tally serial on this PC. Sign in with the account registered for it.',
+    'PAIRING_IN_PROGRESS': 'Another authorised account is pairing it now. Finish there, or try again in 15 minutes.'}
 
 
 class PairView(APIView):
@@ -192,15 +207,17 @@ class PairView(APIView):
             # Idempotent retry by the SAME signed-in user on the SAME browser; anyone else is refused.
             if row.owner_id == request.user.pk and row.browser_device == fp:
                 return Response({'paired': True})
-            if not may_take_over_pending(row, request.user):
-                raise ValidationError({'code': 'pairing_owned_elsewhere',
-                                       'detail': 'This Connector is already being paired by another account or browser. Sign in with the account '
-                                                 'registered for the Tally serial on this PC, keep TallyPrime open, then click Pair Connector.'})
+            refusal = pending_takeover_refusal(row, request.user)
+            if refusal:
+                raise ValidationError({'code': 'pairing_owned_elsewhere', 'reason_code': refusal,
+                                       'detail': 'This Connector is already being paired by another account or browser. '
+                                                 + TAKEOVER_REFUSALS[refusal]})
         links = request.user.nexus_links.all()
         if links.exists() and not any(nexus_authorized(request.user, link.nexus_user_id) for link in links.filter(revoked_reason='')):
             raise ValidationError('Your Nexus license is not authorised on this device. Sign in again.')
         row.owner, row.browser_device = request.user, fp
         row.save(update_fields=['owner', 'browser_device'])
+        cache.set(f'pair-bound:{row.enrollment_id}', 1, PAIRING_ABANDONED_SECONDS)
         return Response({'paired': True})
 
 
@@ -261,6 +278,10 @@ class ClaimEnrollmentView(PublicConnectorView):
             cache.set(f'claim-reason:{row.enrollment_id}', {'code': code, 'message': reason}, 600)
             return Response({'status': 'Company Verification Required', 'reason': reason, 'reason_code': code, 'message': reason}, status=202)
         device = LicensedDevice.objects.filter(license=license, device_fingerprint=str(row.installation_id)).first()
+        # One installation belongs to one device; it is never moved away from the account that already paired it.
+        if LocalTallyAgent.objects.filter(installation_id=row.installation_id).exclude(device=device).exists():
+            return Response({'detail': 'This Connector installation is already paired with another account or license.',
+                             'reason_code': 'INSTALLATION_PAIRED_ELSEWHERE'}, status=409)
         if device and device.status != LicensedDevice.ACTIVE:
             return Response({'detail': 'Device requires administrator authorization.'}, status=403)
         if not device:
