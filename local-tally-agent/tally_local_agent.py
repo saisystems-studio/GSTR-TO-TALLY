@@ -33,7 +33,7 @@ CONFIG_PATH = APP_DIR / 'credentials.dat'
 TALLY_URL = 'http://127.0.0.1:9000'
 API_PREFIX = '/api/gst-tally/local-agent/'
 HEALTH_PORT = 47831
-CONNECTOR_VERSION = '1.2.0'
+CONNECTOR_VERSION = '1.2.1'
 PROTOCOL_VERSION = 2   # /health exposes version, protocol and server.origin from this level
 class HealthState(TypedDict):
     paired: bool
@@ -442,6 +442,22 @@ def validate_job(job, scope, identity):
     return prepare_request(job['payload'], identity['company_name'])
 
 
+def judge_tally_response(text, operation):
+    """READ and WRITE acknowledgements differ. A write (import_*) must report no errors and at least one created/altered
+    object. A read (read_*) legitimately has no CREATED/ALTERED counts; it fails only on a genuine Tally error."""
+    response = ET.fromstring(text)
+    status = (response.findtext('.//HEADER/STATUS') or response.findtext('.//STATUS') or '1').strip()
+    errors = int(response.findtext('.//ERRORS') or response.findtext('.//LINEERRORS') or '0')
+    if str(operation or '').startswith('read_'):
+        if status == '0' or errors > 0 or (response.findtext('.//LINEERROR') or '').strip():
+            return False, 'Tally rejected the read request: ' + ((response.findtext('.//LINEERROR') or '').strip() or 'error response') + '.'
+        return True, ''
+    created = int(response.findtext('.//CREATED') or response.findtext('.//ALTERED') or '0')
+    if status == '1' and errors == 0 and created > 0:
+        return True, ''
+    return False, 'Tally acknowledged the request with errors or no created/altered objects.'
+
+
 def execute_job(job, scope, identity):
     try:
         body, headers = validate_job(job, scope, identity)
@@ -449,15 +465,11 @@ def execute_job(job, scope, identity):
         if not raw.strip():
             raise ValueError('Empty Tally response; outcome uncertain.')
         text = raw.decode('utf-8', 'replace')
-        accepted = True
+        accepted, error = True, ''
         if headers.get('Content-Type', '').startswith('application/xml'):
-            response = ET.fromstring(text)
-            status = (response.findtext('.//HEADER/STATUS') or response.findtext('.//STATUS') or '1').strip()
-            errors = int(response.findtext('.//ERRORS') or response.findtext('.//LINEERRORS') or '0')
-            created = int(response.findtext('.//CREATED') or response.findtext('.//ALTERED') or '0')
-            accepted = status == '1' and errors == 0 and created > 0
+            accepted, error = judge_tally_response(text, (job.get('payload') or {}).get('operation'))
         return {'success': accepted, 'acknowledgement': {'raw_response': text},
-                **({} if accepted else {'error': 'Tally acknowledged the request with errors or no created/altered objects.'})}
+                **({} if accepted else {'error': error})}
     except (OSError, ValueError, urllib.error.URLError, ET.ParseError):
         return {'success': False, 'error': 'Tally request rejected or outcome uncertain; reconciliation required.'}
 
