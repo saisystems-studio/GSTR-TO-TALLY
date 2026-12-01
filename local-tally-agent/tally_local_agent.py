@@ -1,6 +1,7 @@
 """Silent outbound-only GSTR2Tally Windows connector. No customer configuration."""
 from __future__ import annotations
 import hashlib
+import hmac
 import json
 import re
 import logging
@@ -33,7 +34,7 @@ CONFIG_PATH = APP_DIR / 'credentials.dat'
 TALLY_URL = 'http://127.0.0.1:9000'
 API_PREFIX = '/api/gst-tally/local-agent/'
 HEALTH_PORT = 47831
-CONNECTOR_VERSION = '1.3.0'
+CONNECTOR_VERSION = '1.3.1'
 PROTOCOL_VERSION = 2   # /health exposes version, protocol and server.origin from this level
 class HealthState(TypedDict):
     paired: bool
@@ -60,6 +61,17 @@ def pairing_offer(config: dict[str, Any]) -> Optional[dict[str, str]]:
     return {'enrollment_id': str(enrollment_id), 'proof': str(proof)} if enrollment_id and proof else None
 
 
+CHALLENGE_RE = re.compile(r'[A-Za-z0-9_-]{20,80}')
+LINK: dict[str, Any] = {'token': '', 'agent_id': None}   # credentials of the running pairing; never leave this process
+SWITCH = threading.Event()
+
+
+def link_signature(purpose, challenge):
+    """Answers a server-issued challenge with the pairing credential (the server holds only its SHA-256)."""
+    key = hashlib.sha256(LINK['token'].encode()).hexdigest().encode()
+    return hmac.new(key, f'{purpose}|{challenge}'.encode(), hashlib.sha256).hexdigest()
+
+
 class HealthHandler(BaseHTTPRequestHandler):
     # Loopback-only liveness probe so the website can tell "installed and running"
     # apart from "not installed" without relying on pairing. Only the configured
@@ -80,8 +92,28 @@ class HealthHandler(BaseHTTPRequestHandler):
         ok = self.headers.get('Origin', '') in ALLOWED_ORIGINS or self.headers.get('Origin', '') in LOCAL_DEV_ORIGINS
         self.send_response(204 if ok else 403)
         self._cors()
-        self.send_header('Access-Control-Allow-Methods', 'GET, OPTIONS')
+        self.send_header('Access-Control-Allow-Methods', 'GET, POST, OPTIONS')
         self.send_header('Access-Control-Allow-Headers', 'Content-Type')
+        self.send_header('Content-Length', '0')
+        self.end_headers()
+
+    def do_POST(self):
+        """Account switch on this PC. Needs the allowed web origin and the server's ticket, signed with this pairing's own
+        credential and issued only to an account authorised for this PC's Tally serial."""
+        status = 403
+        length = int(self.headers.get('Content-Length') or 0)
+        if (self.path == '/switch' and self.headers.get('Origin', '') in ALLOWED_ORIGINS and 0 < length < 2048
+                and 'application/json' in self.headers.get('Content-Type', '')):
+            try:
+                data = json.loads(self.rfile.read(length))
+                challenge, ticket = str(data.get('challenge', '')), str(data.get('ticket', ''))
+                if LINK['token'] and CHALLENGE_RE.fullmatch(challenge) and hmac.compare_digest(ticket.encode(), link_signature('switch', challenge).encode()):
+                    SWITCH.set()
+                    status = 202
+            except (ValueError, AttributeError):
+                status = 400
+        self.send_response(status)
+        self._cors()
         self.send_header('Content-Length', '0')
         self.end_headers()
 
@@ -95,6 +127,9 @@ class HealthHandler(BaseHTTPRequestHandler):
                                 'version': CONNECTOR_VERSION, 'protocol': PROTOCOL_VERSION}
         if allowed and not HEALTH['paired'] and HEALTH['enrollment']:
             body['enrollment'] = HEALTH['enrollment']
+        challenge = self.path.partition('?challenge=')[2]
+        if allowed and HEALTH['paired'] and LINK['token'] and CHALLENGE_RE.fullmatch(challenge):
+            body['link'] = {'agent_id': LINK['agent_id'], 'signature': link_signature('relink', challenge)}
         if allowed and HEALTH['tally'] is not None:
             body['tally'] = HEALTH['tally']   # only the allowed web origin sees it; the serial is never invented here
         elif local_only and HEALTH['tally'] is not None:
@@ -201,6 +236,10 @@ class Journal:
         self.rows[job_id]['acknowledged'] = time.time()
         self.rows = {key: row for key, row in self.rows.items()
                      if not row.get('acknowledged') or row['acknowledged'] > time.time()-7*86400}
+        # The server has the answer. Keeping every Tally response made each later job rewrite tens of megabytes.
+        for row in self.rows.values():
+            if row.get('acknowledged') and len(str(row.get('result') or '')) > 300:
+                row['result'] = {'success': False, 'error': 'Already answered; reconcile before retrying.'}
         save_private(self.path, self.rows, self.protect)
 
 
@@ -287,7 +326,7 @@ def _tally_post_locked(body, headers, deadline, timeout):
         headers=headers or {'Content-Type': 'application/xml; charset=utf-8'}, method='POST')
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
     try:
-        with opener.open(request, timeout=min(timeout, 30)) as response:
+        with opener.open(request, timeout=timeout) as response:
             raw = bounded_read(response, deadline)
         TALLY_STATE['last_ok'] = time.monotonic()
         return raw
@@ -361,10 +400,10 @@ def read_company_gstins_via_json(company_name, state=''):
     return list(dict.fromkeys(found))
 
 
-def read_tally_identity(expected_gstin=''):
+def read_tally_identity(expected_gstin='', wait=False):
     result: dict[str, Any] = {'tally_reachable': False, 'company_name': '', 'company_gstin': '', 'tally_serial': ''}
     try:
-        raw = tally_post(build_company_query_xml(), timeout=8, wait_for_slot=False)
+        raw = tally_post(build_company_query_xml(), timeout=20 if wait else 8, wait_for_slot=wait)
         result['tally_reachable'] = True
         root = ET.fromstring(raw)
         companies = [c for c in root.iter('COMPANY') if c.get('NAME') or c.findtext('NAME')]  # skip the <CMPINFO><COMPANY>n</COMPANY> counter
@@ -402,7 +441,7 @@ def read_tally_identity(expected_gstin=''):
         logging.info('Tally company identity is unavailable or incomplete.')
     # License discovery must work even with no usable company response.
     try:
-        serial = ET.fromstring(tally_post(build_license_query_xml(), timeout=8, wait_for_slot=False))
+        serial = ET.fromstring(tally_post(build_license_query_xml(), timeout=20 if wait else 8, wait_for_slot=wait))
         if serial.findtext('.//HEADER/STATUS') == '1':
             result['tally_serial'] = (serial.findtext('.//DATA/RESULT') or serial.findtext('.//RESULT') or '').strip()
     except (OSError, ValueError, urllib.error.URLError, ET.ParseError):
@@ -600,6 +639,16 @@ def run(origin):
     while True:
         handled_job = False
         try:
+            if SWITCH.is_set():   # between jobs only; the previous pairing is kept in a backup, nothing is revoked
+                SWITCH.clear()
+                save_private(CONFIG_PATH.with_name(f"credentials.{str(config.get('installation_id'))[:8]}.bak"), config)
+                config.clear()
+                config['installation_id'] = str(uuid.uuid4())
+                save_private(CONFIG_PATH, config)
+                with HB['lock']:
+                    HB['health'], HB['identity'] = None, None
+                logging.info('Account switch accepted; waiting for a new pairing.')
+            LINK.update(token=config.get('token') or '', agent_id=(config.get('scope') or {}).get('agent_id'))
             HEALTH['paired'] = bool(config.get('token'))
             HEALTH['enrollment'] = pairing_offer(config)
             if not config.get('token'):
@@ -640,7 +689,7 @@ def run(origin):
                                     cached = HB['identity'] if time.monotonic() - HB['identity_at'] < 20 else None
                                 # A write must never rely on a cached company: re-read what is actually open right now.
                                 is_read = str((job.get('payload') or {}).get('operation') or '').startswith('read_')
-                                identity = cached if is_read and cached and cached.get('company_gstin') == job_gstin else read_tally_identity(job_gstin)
+                                identity = cached if is_read and cached and cached.get('company_gstin') == job_gstin else read_tally_identity(job_gstin, wait=True)   # a job waits for Tally instead of being refused
                                 result = execute_job(job, scope, identity)
                             finally:
                                 with HB['lock']:
