@@ -43,6 +43,7 @@ import { chooseAnotherFile, duplicateFileNoticeFromError } from '../utils/duplic
 import { finalImportToast } from '../utils/importOutcome'
 import { licenseFailureUi } from '../utils/licenseSecurityUi'
 import { getProcessingStage, getProcessingVisualMode, PROCESSING_READY_COMPLETE_MS } from '../utils/processingAnimation'
+import { waitForMasterJob } from '../utils/masterJob'
 import { buildPrepState, canStartImport, companyDetailsReadiness, confirmMastersReadiness, defaultFileFormat, detectFileFormat, fileFormatExtension, filterMastersRows, isTallyConnectionReady, mastersSummaryFromRows, normalizeCompanyVerificationResult, readyBreakdownText, searchMastersRows, shouldAutoStartImport, tallyConnectionErrorMessage, FILE_FORMATS, fileFormatAccept } from '../utils/workflowState'
 import '../styles/gst-tally.css'
 import { appPath, currentPath } from '../utils/routing.js'
@@ -86,7 +87,6 @@ const CONNECTION_LOST_ERROR_CODES = new Set([
 const JOB_HEARTBEAT_STALL_SECONDS = 60
 const START_REQUEST_TIMEOUT_MS = 45000
 // Confirm & Continue runs Step 4 master preparation; bounded so the button can never spin forever.
-const CONFIRM_REQUEST_TIMEOUT_MS = 180000
 const POLL_FAILURES_BEFORE_LOST = 5
 const money = value => new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' }).format(Number(value || 0))
 const fmtNum = value => Number(value || 0).toLocaleString('en-IN')
@@ -553,69 +553,47 @@ export default function GstTallyImport({ user, onLogout, subscription }) {
   // verifyStage to 'confirm' first is what makes buildPrepState show
   // "Preparing masters" / Masters Ready as the active step while this runs.
   const confirmInFlight = useRef(false)
+  // One POST starts (or attaches to) the batch's background job; after that only the read-only GET is used.
+  const runMasterPreparation = async force => {
+    const started = await prepareTallyMasters(batch.id, companyName.trim(), { force })
+    const job = await waitForMasterJob(started, () => getTallyMastersStatus(batch.id), status =>
+      setPhase(status.stage ? `${status.stage}${status.total ? ` (${status.processed}/${status.total})` : ''}` : 'Starting master preparation'))
+    return normalizeCompanyVerificationResult(job.result, companyName.trim())
+  }
   const prepareMastersForDisplay = async () => {
     if (!batch?.id || confirmInFlight.current) return   // one request at a time: ignore double clicks
     confirmInFlight.current = true
     setConfirmError('')
     setVerifyStage('confirm')
     setBusy('confirm')
-    const controller = new AbortController()
-    const timer = window.setTimeout(() => controller.abort(), CONFIRM_REQUEST_TIMEOUT_MS)
     try {
-      const rawResult = await prepareTallyMasters(batch.id, companyName.trim(), { signal: controller.signal })
-      const result = normalizeCompanyVerificationResult(rawResult, companyName.trim())
-      setMasterResult(result)
+      setMasterResult(await runMasterPreparation(false))
       setConfirmed(true)
       setVerifyStage(null)
-      go('masters')   // proceed immediately: no artificial delay after the backend has answered
+      go('masters')
     } catch (error) {
-      if (error?.code === 'MASTER_PREPARATION_IN_PROGRESS') {
-        // Another preparation for this batch is already running: never POST again. Track it with read-only status polling.
-        const deadline = Date.now() + CONFIRM_REQUEST_TIMEOUT_MS
-        let tracked = null
-        while (Date.now() < deadline) {
-          await new Promise(resolve => window.setTimeout(resolve, 3000))
-          const status = await getTallyMastersStatus(batch.id, companyName.trim()).catch(() => null)
-          if (status && status.result && status.ready) { tracked = status.result; break }
-          if (status && !status.in_progress) break
-        }
-        window.clearTimeout(timer)
-        if (tracked) {
-          setMasterResult(normalizeCompanyVerificationResult(tracked, companyName.trim()))
-          setConfirmed(true)
-          setVerifyStage(null)
-          confirmInFlight.current = false
-          setBusy('')
-          go('masters')
-          return
-        }
-        const stalled = 'Master preparation did not complete. Check Tally and the Connector, then press Retry.'
-        setConfirmError(stalled)
-        notify(stalled, 'error')
-        return
-      }
-      const message = error?.name === 'AbortError'
-        ? `Preparing Tally masters took longer than ${Math.round(CONFIRM_REQUEST_TIMEOUT_MS / 1000)} seconds and was stopped. Check that Tally and the Connector are running, then retry.`
-        : (error?.message || 'Unable to prepare Tally masters.')
+      const message = error?.message || 'Unable to prepare Tally masters.'
       setConfirmError(message)   // shown inline in the verification dialog with a Retry button
       notify(message, 'error')
     } finally {
-      window.clearTimeout(timer)
       confirmInFlight.current = false
+      setPhase('')
       setBusy('')
     }
   }
   const refreshMastersStatus = async () => {
-    if (!batch?.id) return
+    if (!batch?.id || confirmInFlight.current) return
+    confirmInFlight.current = true
     setBusy('masters')
     try {
-      const rawResult = await prepareTallyMasters(batch.id, companyName.trim(), { force: true })
-      const result = normalizeCompanyVerificationResult(rawResult, companyName.trim())
-      setMasterResult(result)
+      setMasterResult(await runMasterPreparation(true))
       notify('Tally master statuses refreshed.')
     } catch (error) {
+      setMasterResult(previous => previous ? { ...previous, ready: false, message: error.message } : previous)
       notify(error.message || 'Unable to refresh Tally master statuses.', 'error')
     } finally {
+      confirmInFlight.current = false
+      setPhase('')
       setBusy('')
     }
   }

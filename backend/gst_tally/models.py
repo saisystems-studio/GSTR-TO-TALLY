@@ -560,6 +560,28 @@ class LocalTallyAgent(models.Model):
         indexes = [models.Index(fields=["detected_company_gstin", "last_seen_at"], name="agent_gstin_seen_idx")]
 
 
+class MasterPreparationJob(models.Model):
+    """Step 4 preparation run; an active row is the batch lock (see tally/master_job.py)."""
+    job_id = models.UUIDField(unique=True, default=uuid.uuid4, editable=False)
+    batch = models.ForeignKey(GSTImportBatch, related_name="master_preparation_jobs", on_delete=models.CASCADE)
+    local_agent = models.ForeignKey(LocalTallyAgent, related_name="master_jobs", null=True, blank=True, on_delete=models.PROTECT)
+    status = models.CharField(max_length=20, default="PENDING")
+    fingerprint = models.CharField(max_length=64, blank=True)
+    stage = models.CharField(max_length=40, blank=True)
+    total = models.PositiveIntegerField(default=0)
+    processed = models.PositiveIntegerField(default=0)
+    result = models.JSONField(null=True, blank=True, encoder=DjangoJSONEncoder)
+    error_code = models.CharField(max_length=64, blank=True)
+    error_message = models.TextField(blank=True)
+    started_at = models.DateTimeField(auto_now_add=True)
+    heartbeat_at = models.DateTimeField()
+    completed_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        db_table = "master_preparation_job_tbl"
+        indexes = [models.Index(fields=["batch", "status"], name="master_prep_batch_idx")]
+
+
 class LocalTallyJob(models.Model):
     QUEUED, CLAIMED, SENDING, SUCCESS, FAILED, RETRYABLE, EXPIRED = (
         "QUEUED", "CLAIMED", "SENDING_TO_TALLY", "SUCCESS", "FAILED", "RETRYABLE", "EXPIRED")

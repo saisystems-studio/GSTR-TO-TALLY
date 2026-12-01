@@ -6,7 +6,7 @@ arbitrary TDL functions, company writes, delete or cancellation operations.
 import json
 from xml.etree import ElementTree as ET
 from .read_requests import (build_company_query_xml, build_ledger_query_xml,
-                            build_voucher_query_xml, build_daybook_query_xml, build_license_query_xml)
+                            build_voucher_query_xml, build_daybook_query_xml, build_license_query_xml, MASTER_QUERY_TYPES)
 
 MAX_BYTES = 16 * 1024 * 1024
 OBJECTS = {'Ledger', 'Stock Item', 'Unit', 'Company', 'TaxUnit'}
@@ -72,7 +72,7 @@ def prepare_request(payload, company):
     else:
         kind = (root.findtext('./HEADER/TYPE') or '').lower()
         identifier = root.findtext('./HEADER/ID') or ''
-        templates = [build_company_query_xml(), build_ledger_query_xml()]
+        templates = [build_company_query_xml(), *(build_ledger_query_xml(t) for t in MASTER_QUERY_TYPES)]
         if kind == 'function' and identifier == '$$LicenseInfo':
             param = root.findtext('.//PARAM')
             if param in LICENSE_PARAMS:

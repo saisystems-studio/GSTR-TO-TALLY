@@ -92,13 +92,29 @@ def build_voucher_query_xml(company, from_date, to_date=None):
             f'<FETCH>{fetch}</FETCH></COLLECTION></TDLMESSAGE></TDL></DESC></BODY></ENVELOPE>').encode()
 
 
-def build_ledger_query_xml():
-    """Master (ledger/stock item/unit) collection export."""
+LEDGER_DETAIL_FETCH = (
+    "Name", "Parent", "PartyGSTIN", "GSTRegistrationNo", "TaxType", "GSTDutyHead", "RateOfTaxCalculation", "RoundType",
+    "GSTApplicable", "GSTTypeOfSupply", "GSTDetails", "GSTDetails.*", "GSTDetails.StateWiseDetails",
+    "GSTDetails.StateWiseDetails.*", "GSTDetails.StateWiseDetails.RateDetails", "GSTDetails.StateWiseDetails.RateDetails.*",
+    "LedStateName", "StateName", "CountryName", "CountryOfResidence", "GSTRegistrationType", "Pincode",
+    "LedMailingDetails", "LedGSTRegDetails")
+MASTER_QUERY_TYPES = ("Ledger", "Stock Item", "Unit")
+
+
+def build_ledger_query_xml(object_type="Ledger"):
+    """Master collection export for ONE object type.
+
+    A single collection over ``Ledger,Stock Item,Unit`` crashed TallyPrime 7.1 with
+    "Internal Error: Incorrect Object Type!" (modal dialog, port 9000 blocked until dismissed).
+    """
+    if object_type not in MASTER_QUERY_TYPES:
+        raise ValueError("Unsupported master type.")
+    fetch = {"Ledger": ",".join(LEDGER_DETAIL_FETCH), "Stock Item": "NAME,PARENT,BASEUNITS", "Unit": "NAME"}[object_type]
     return (f'<ENVELOPE><HEADER><VERSION>1</VERSION><TALLYREQUEST>{READ_REQUEST_COLLECTION}</TALLYREQUEST>'
             f'<TYPE>Collection</TYPE><ID>{MASTER_COLLECTION}</ID></HEADER>'
             f'<BODY><DESC><STATICVARIABLES><SVEXPORTFORMAT>$$SysName:XML</SVEXPORTFORMAT></STATICVARIABLES>'
-            f'<TDL><TDLMESSAGE><COLLECTION NAME="{MASTER_COLLECTION}"><TYPE>Ledger,Stock Item,Unit</TYPE>'
-            f'<FETCH>NAME,GSTREGISTRATIONNO,PARENT,BASEUNITS</FETCH></COLLECTION></TDLMESSAGE></TDL>'
+            f'<TDL><TDLMESSAGE><COLLECTION NAME="{MASTER_COLLECTION}"><TYPE>{object_type}</TYPE>'
+            f'<FETCH>{fetch}</FETCH></COLLECTION></TDLMESSAGE></TDL>'
             f'</DESC></BODY></ENVELOPE>').encode()
 
 

@@ -33,7 +33,7 @@ from gst_tally.services.company import (
 )
 from .client import TallyClient, TallyConnectionError
 from .error_messages import normalize_tally_error
-from .connection import connection_status, existing_masters, ledger_details
+from .connection import bulk_masters, connection_status, existing_masters, ledger_details
 from .odbc import (
     odbc_company_period,
     odbc_company_status,
@@ -329,6 +329,16 @@ def _step6_outcome(counts):
     else:
         import_status = "Import Failed"
     return import_status, message
+
+
+def _is_relay(client):
+    from .local_agent_transport import LocalAgentTallyClient
+    return isinstance(client, LocalAgentTallyClient)
+
+
+def _is_live(client):
+    """Real Tally transport. The Connector relay is live too: it must never get the test doubles' assumed properties."""
+    return isinstance(client, TallyClient) or _is_relay(client)
 
 
 def _json_writes():
@@ -2303,7 +2313,16 @@ def _mock_master_properties(master, actual):
     return {**expected, **actual}
 
 
-def _ensure_master_rows(masters, target_name, client):
+def _master_not_attempted(master, reason):
+    return {**master, "ledger_name": master["name"], "status": "Failed", "action": "not_attempted", "verified": False,
+            "message": f"Not attempted: {reason}", "verification": {"valid": False, "reason": str(reason)},
+            "actual_properties": {}, "transport_failed": True}
+
+
+BULK_MASTER_SIZE = 25
+
+
+def _ensure_master_rows(masters, target_name, client, progress=None):
     """Create/reuse/repair required masters, then re-read and verify each one.
 
     This is Step 4's master-only path: it deliberately stops before voucher
@@ -2311,24 +2330,59 @@ def _ensure_master_rows(masters, target_name, client):
     Step 6 so the summary counts represent real usable masters.
     """
     lookup_warnings = []
+    progress = progress or (lambda *args: None)
+    bulk_details, bulk_created = {}, set()
+    progress("Reading existing masters", 0, len(masters))
     try:
         lookup = odbc_existing_masters(include_details=True)
         existing_names, existing_gstins = lookup[:2]
         existing_master_details = lookup[2] if len(lookup) > 2 else {}
     except Exception as odbc_exc:
         try:
-            existing_names, existing_gstins = existing_masters(client)
+            if _is_relay(client):
+                existing_names, existing_gstins, bulk_details = bulk_masters(client)
+            else:
+                existing_names, existing_gstins = existing_masters(client)
             existing_master_details = {}
         except Exception as http_exc:
+            if _is_relay(client):
+                # Never create blindly through the Connector when the existing masters could not be read.
+                return [_master_not_attempted(m, http_exc) for m in masters], [str(http_exc)]
             existing_names, existing_gstins, existing_master_details = {}, {}, {}
             lookup_warnings.append(
                 f"Master lookup unavailable; create-or-reuse mode will be used. ODBC: {odbc_exc}; HTTP: {http_exc}"
             )
+    if _is_relay(client):
+        normalized = {normalize_ledger_key(raw): raw for raw in existing_names.values()}
+        missing = list({m["name"].casefold(): m for m in masters
+                        # The GSTIN is a party's identity: one already in this company is never created again under another name.
+                        if not (m.get("gstin") and m["gstin"] in existing_gstins)
+                        and not _master_already_exists(m, existing_names, existing_gstins, normalized)}.values())
+        try:
+            for start in range(0, len(missing), BULK_MASTER_SIZE):
+                chunk = missing[start:start + BULK_MASTER_SIZE]
+                progress("Creating missing masters", start, len(missing))
+                payloads = [_native_master_payload(m, target_name) for m in chunk]
+                for m, payload in zip(chunk, payloads):
+                    _assert_gst_master_payload_complete(m, payload, "both")
+                client.import_json({**payloads[0], "tallymessage": [p["tallymessage"][0] for p in payloads]}, "All Masters")
+            if missing:
+                progress("Verifying created masters", len(missing), len(missing))
+                # The acknowledgement is not trusted: only what Tally now holds counts.
+                existing_names, existing_gstins, bulk_details = bulk_masters(client)
+                bulk_created = {m["name"].casefold() for m in missing if m["name"].casefold() in existing_names}
+        except TallyConnectionError as exc:
+            return [_master_not_attempted(m, exc) for m in masters], [str(exc)]
     normalized_names = {
         normalize_ledger_key(raw): raw for raw in existing_names.values()
     }
     rows = []
-    for master in masters:
+    for index, master in enumerate(masters):
+        progress("Verifying masters", index, len(masters))
+        # Stop at the first transport failure: later masters would only queue behind an unresponsive Tally.
+        if _is_relay(client) and rows and rows[-1].get("transport_failed"):
+            rows.extend(_master_not_attempted(m, rows[-1]["message"]) for m in masters[index:])
+            break
         mapped = (
             GSTLedgerMapping.objects.filter(
                 gstin=master.get("gstin", ""), is_active=True
@@ -2366,10 +2420,11 @@ def _ensure_master_rows(masters, target_name, client):
                 matched_raw, match_kind = candidate, "NORMALIZED"
         actual_name = matched_raw or canonical_name
         if matched_raw:
-            actual_properties = ledger_details(matched_raw, target_name, client)
-            if not actual_properties.get("exists") and not isinstance(
-                client, TallyClient
-            ):
+            actual_properties = bulk_details.get(matched_raw.casefold()) or {}
+            if not actual_properties or not _verify_master_properties(master, actual_properties)["valid"]:
+                # Never judge a master wrong on the bulk read alone.
+                actual_properties = ledger_details(matched_raw, target_name, client)
+            if not actual_properties.get("exists") and not _is_live(client):
                 actual_properties = existing_master_details.get(
                     matched_raw.casefold()
                 ) or {
@@ -2382,10 +2437,11 @@ def _ensure_master_rows(masters, target_name, client):
                     "taxability": master.get("taxability", "Taxable"),
                     "supply_type": master.get("supply_type", "Goods"),
                 }
-            if not isinstance(client, TallyClient):
+            if not _is_live(client):
                 actual_properties = _mock_master_properties(master, actual_properties)
             verification = _verify_master_properties(master, actual_properties)
             repaired = False
+            newly_created = matched_raw.casefold() in bulk_created
             response = None
             if not verification["valid"]:
                 if match_kind != "EXACT":
@@ -2426,6 +2482,7 @@ def _ensure_master_rows(masters, target_name, client):
                             "ledger_name": master["name"],
                             "status": "Failed",
                             "message": str(exc),
+                    "transport_failed": True,
                             "action": "repair",
                             "verified": False,
                             "verification": {"valid": False, "reason": str(exc)},
@@ -2436,7 +2493,7 @@ def _ensure_master_rows(masters, target_name, client):
                         }
                     )
                     continue
-                if not isinstance(client, TallyClient):
+                if not _is_live(client):
                     refreshed = _mock_master_properties(master, refreshed)
                 verification = _verify_master_properties(master, refreshed)
                 strategy, strategy_trace = "A", None
@@ -2463,7 +2520,7 @@ def _ensure_master_rows(masters, target_name, client):
                             verification,
                         )
                     )
-                    if not isinstance(client, TallyClient):
+                    if not _is_live(client):
                         refreshed = _mock_master_properties(master, refreshed)
                         verification = _verify_master_properties(master, refreshed)
                 if not response.accepted or not verification["valid"]:
@@ -2546,13 +2603,15 @@ def _ensure_master_rows(masters, target_name, client):
                     **master,
                     "name": actual_name,
                     "ledger_name": actual_name,
-                    "status": "Existing",
+                    "status": "Created" if newly_created else "Existing",
                     "message": (
-                        "Repaired and verified in current Tally company"
+                        "Created and query-back verified"
+                        if newly_created
+                        else "Repaired and verified in current Tally company"
                         if repaired
                         else "Matching Tally master already exists"
                     ),
-                    "action": "repaired" if repaired else "reused",
+                    "action": "created" if newly_created else "repaired" if repaired else "reused",
                     "verified": True,
                     "verification": verification,
                     "actual_properties": actual_properties,
@@ -2585,6 +2644,7 @@ def _ensure_master_rows(masters, target_name, client):
                     "ledger_name": master["name"],
                     "status": "Failed",
                     "message": str(exc),
+                    "transport_failed": True,
                     "action": "created",
                     "verified": False,
                     "verification": {"valid": False, "reason": str(exc)},
@@ -2595,7 +2655,7 @@ def _ensure_master_rows(masters, target_name, client):
                 }
             )
             continue
-        if not isinstance(client, TallyClient):
+        if not _is_live(client):
             queried = _mock_master_properties(master, queried)
         verification = (
             _verify_master_properties(master, queried)
@@ -2623,7 +2683,7 @@ def _ensure_master_rows(masters, target_name, client):
                     verification,
                 )
             )
-            if not isinstance(client, TallyClient):
+            if not _is_live(client):
                 queried = _mock_master_properties(master, queried)
                 verification = _verify_master_properties(master, queried)
         master_status = (
@@ -2744,7 +2804,7 @@ def _master_summary_by_category(rows):
     return summary
 
 
-def prepare_master_results(batch, client=None):
+def prepare_master_results(batch, client=None, progress=None):
     # Same resolved GSTIN _verify_company below uses -- not batch.company_gstin
     # directly, which can still be blank/stale after a successful company
     # verification and would otherwise make Tally pick the wrong GST
@@ -2802,6 +2862,7 @@ def prepare_master_results(batch, client=None):
             masters,
             connection.get("company_name") or _selected_company(batch),
             client or TallyClient(),
+            progress,
         )
         if lookup_warnings:
             for row in rows:
@@ -3752,7 +3813,11 @@ def import_batch(batch, client=None, progress_callback=None, should_pause_callba
         existing_master_details = lookup[2] if len(lookup) > 2 else {}
         master_lookup_source = "ODBC"
     except Exception as odbc_exc:
-        if _json_writes():
+        if _is_relay(client):
+            # A failed read propagates: never create blindly through the Connector.
+            existing_names, existing_gstins, existing_master_details = bulk_masters(client)
+            master_lookup_source = "HTTP"
+        elif _json_writes():
             existing_names, existing_gstins, existing_master_details = {}, {}, {}
             master_lookup_source = "CREATE_OR_REUSE"
             lookup_warnings.append(
@@ -3817,9 +3882,7 @@ def import_batch(batch, client=None, progress_callback=None, should_pause_callba
         if matched_raw:
             repaired = False
             actual_properties = ledger_details(matched_raw, target_name, client)
-            if not actual_properties.get("exists") and not isinstance(
-                client, TallyClient
-            ):
+            if not actual_properties.get("exists") and not _is_live(client):
                 actual_properties = existing_master_details.get(
                     matched_raw.casefold()
                 ) or {
@@ -3831,7 +3894,7 @@ def import_batch(batch, client=None, progress_callback=None, should_pause_callba
                     "taxability": master.get("taxability", "Taxable"),
                     "supply_type": master.get("supply_type", "Goods"),
                 }
-            if not isinstance(client, TallyClient):
+            if not _is_live(client):
                 expected_mock_fields = {
                     "duty_type": "GST",
                     "rounding_method": "Not Applicable",
@@ -4217,7 +4280,7 @@ def import_batch(batch, client=None, progress_callback=None, should_pause_callba
             if (
                 master_status in {"Created", "Existing"}
                 and not queried.get("exists")
-                and not isinstance(client, TallyClient)
+                and not _is_live(client)
             ):
                 queried = {
                     "name": master["name"],
@@ -4228,7 +4291,7 @@ def import_batch(batch, client=None, progress_callback=None, should_pause_callba
                     "taxability": master.get("taxability", "Taxable"),
                     "supply_type": master.get("supply_type", "Goods"),
                 }
-            if not isinstance(client, TallyClient):
+            if not _is_live(client):
                 queried = {
                     "duty_type": "GST",
                     "rounding_method": "Not Applicable",
