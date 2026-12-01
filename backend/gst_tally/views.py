@@ -891,6 +891,24 @@ class TallyMastersView(APIView):
     REUSE_SECONDS = 300
     LOCK_SECONDS = 180
 
+    @staticmethod
+    def fingerprint(batch, user, selected):
+        import hashlib
+        return hashlib.sha256("|".join(str(part) for part in (
+            batch.pk, user.pk, batch.updated_at.isoformat() if batch.updated_at else "",
+            selected, batch.company_gstin, batch.source_fingerprint)).encode()).hexdigest()
+
+    def get(self, request, pk):
+        """Read-only status of master preparation: never starts work and never touches Tally. Lets the UI track an existing
+        preparation (MASTER_PREPARATION_IN_PROGRESS) without re-POSTing."""
+        from django.core.cache import cache
+        batch = get_object_or_404(GSTImportBatch, pk=pk)
+        selected = str((batch.company_details or {}).get("selected_tally_company") or "").strip()
+        selected = str(request.query_params.get("tally_company_name") or selected).strip()
+        result = cache.get(f"gst-masters-result:{self.fingerprint(batch, request.user, selected)}")
+        in_progress = cache.get(f"gst-masters-lock:{batch.pk}") is not None
+        return Response({"in_progress": in_progress, "result": result, "ready": bool(result and result.get("ready"))})
+
     def post(self, request, pk):
         import hashlib, logging, time
         from django.core.cache import cache
@@ -902,9 +920,7 @@ class TallyMastersView(APIView):
             details["selected_tally_company"] = selected
             batch.company_details = details
             batch.save(update_fields=["company_details"])
-        fingerprint = hashlib.sha256("|".join(str(part) for part in (
-            batch.pk, request.user.pk, batch.updated_at.isoformat() if batch.updated_at else "",
-            selected, batch.company_gstin, batch.source_fingerprint)).encode()).hexdigest()
+        fingerprint = self.fingerprint(batch, request.user, selected)
         result_key, lock_key = f"gst-masters-result:{fingerprint}", f"gst-masters-lock:{batch.pk}"
         if not force:
             reused = cache.get(result_key)
