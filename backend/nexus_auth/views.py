@@ -110,7 +110,10 @@ class PublicView(APIView):
 class ConfigView(PublicView):
     throttle_classes = [PollThrottle]
     def get(self, request):
-        return Response({"enabled": settings.NEXUS_ENABLED, "enforce": settings.NEXUS_ENFORCE, "product": settings.NEXUS_PRODUCT_ID})
+        # UNIVERSAL mode always uses the Nexus-style forms (User ID + password; no local password registration), whatever NEXUS_ENABLED says.
+        universal = settings.NEXUS_INTEGRATION_MODE == "UNIVERSAL"
+        return Response({"enabled": bool(settings.NEXUS_ENABLED or universal), "enforce": settings.NEXUS_ENFORCE, "product": settings.NEXUS_PRODUCT_ID,
+                         "mode": settings.NEXUS_INTEGRATION_MODE})
 
 
 class DetectSerialView(PublicView):

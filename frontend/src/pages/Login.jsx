@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 import Toast from '../components/common/Toast.jsx'
 import LoadingButton from '../components/common/LoadingButton.jsx'
 import { clearSession, loginAccount, registerAccount, requestPasswordResetCode, resetPasswordWithCode } from '../services/authApi.js'
@@ -140,16 +140,20 @@ export default function Login({ onLogin, notice }) {
 
   // Nexus mode (central licensing). When disabled every handler below keeps
   // the original local behaviour untouched.
-  const [nexusOn, setNexusOn] = useState(false)
+  // Authentication configuration is confirmed by the server BEFORE any form is shown. Never a silent fallback to local/legacy auth:
+  // loading -> indicator, failure/timeout -> "Unable to connect to licensing server" + Retry, ready -> the mode the server reports.
+  const [authConfig, setAuthConfig] = useState({ status: 'loading' })
+  const formsReady = authConfig.status === 'ready'
+  const nexusOn = formsReady && authConfig.enabled === true
   const [tally, setTally] = useState({ detected: false, message: 'Checking TallyPrime…' })
   const [installStarted, setInstallStarted] = useState(false)
   const [pwChange, setPwChange] = useState({ ticket: '', current_password: '', new_password: '' })
-  const nexusLoaded = useRef(false)
-  useEffect(() => {
-    if (nexusLoaded.current) return
-    nexusLoaded.current = true
-    nexus.getNexusConfig().then(config => setNexusOn(Boolean(config.enabled)))
-  }, [])
+  const loadAuthConfig = () => {
+    setAuthConfig({ status: 'loading' })
+    nexus.getNexusConfig().then(config => setAuthConfig({ status: 'ready', enabled: Boolean(config?.enabled) }))
+      .catch(error => setAuthConfig({ status: 'error', message: error?.message || '' }))
+  }
+  useEffect(() => { loadAuthConfig() }, [])
   // The connector opens the app with #connector=<enrollment>.<proof>; bind this browser to it so the
   // verified Tally serial can be shown at registration (before any account exists).
   useEffect(() => {
@@ -379,11 +383,13 @@ export default function Login({ onLogin, notice }) {
     </header>
     <div className="auth-body">
       <section className="auth-left">
-        {mode === 'register' ? <RegisterLeftPanel /> : <LoginLeftPanel />}
+        {formsReady && mode === 'register' ? <RegisterLeftPanel /> : <LoginLeftPanel />}
       </section>
       <section className="auth-right">
         <div className="auth-card">
-          {mode === 'login' && <form className="auth-form auth-form-panel" key="login" onSubmit={submitLogin} noValidate>
+          {authConfig.status === 'loading' && <div className="auth-form auth-form-panel auth-config-loading" role="status" aria-live="polite" data-testid="auth-config-loading"><span className="step6-loading-spinner" aria-hidden="true" /><p>Connecting to the licensing server…</p></div>}
+          {authConfig.status === 'error' && <div className="auth-form auth-form-panel auth-config-error" role="alert" data-testid="auth-config-error"><h2 className="auth-card-title">Unable to connect to licensing server</h2><p className="auth-card-subtitle">Sign-in is unavailable until the connection is restored.</p><button type="button" className="wide-button" onClick={loadAuthConfig}>Retry</button></div>}
+          {formsReady && mode === 'login' && <form className="auth-form auth-form-panel" key="login" onSubmit={submitLogin} noValidate>
             <div className="auth-card-title-row">
               <span className="auth-card-icon auth-card-icon-filled" aria-hidden="true"><UserIcon filled /></span>
               <div>
@@ -406,7 +412,7 @@ export default function Login({ onLogin, notice }) {
             <p className="auth-switch">Don't have an account? <button type="button" onClick={() => switchMode('register')}>Register here</button></p>
           </form>}
 
-          {mode === 'register' && <form className="auth-form auth-form-panel" key="register" onSubmit={submitRegister} noValidate>
+          {formsReady && mode === 'register' && <form className="auth-form auth-form-panel" key="register" onSubmit={submitRegister} noValidate>
             <div className="auth-card-title-row">
               <span className="auth-card-icon" aria-hidden="true"><UserIcon /></span>
               <div>
@@ -437,7 +443,7 @@ export default function Login({ onLogin, notice }) {
             <p className="auth-switch">Already have an account? <button type="button" onClick={() => switchMode('login')}>Login here</button></p>
           </form>}
 
-          {mode === 'change' && <form className="auth-form auth-form-panel" onSubmit={submitChangePw} noValidate>
+          {formsReady && mode === 'change' && <form className="auth-form auth-form-panel" onSubmit={submitChangePw} noValidate>
             <h2 className="auth-card-title">Set a New Password</h2>
             <p className="auth-card-subtitle">Replace your temporary password to continue.</p>
             <Field label="New Password"><input type="password" value={pwChange.new_password} onChange={e => setPwChange({ ...pwChange, new_password: e.target.value })} autoComplete="new-password" /></Field>
@@ -445,7 +451,7 @@ export default function Login({ onLogin, notice }) {
             <LoadingButton className="wide-button" loading={busy} type="submit">Change Password</LoadingButton>
           </form>}
 
-          {mode === 'forgot' && <>
+          {formsReady && mode === 'forgot' && <>
             <h2 className="auth-card-title">{HEADINGS.forgot.title}</h2>
             <p className="auth-card-subtitle">{forgotStep === 'email' ? HEADINGS.forgot.subtitle : 'Enter the code we emailed you and choose a new password.'}</p>
             {forgotStep === 'email' ? <form className="auth-form auth-form-panel" key="forgot-email" onSubmit={submitForgotEmail} noValidate>

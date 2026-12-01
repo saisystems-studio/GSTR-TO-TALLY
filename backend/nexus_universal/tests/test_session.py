@@ -245,3 +245,10 @@ class ProfileChangePasswordTests(TestCase):
         with mock.patch("nexus_universal.client.call", side_effect=client.UniversalError(401, "INVALID_CREDENTIALS", "x")):
             r2 = sess.profile_change_password(link, {"current_password": "bad", "new_password": "New#12345"})
         self.assertEqual((r2.status_code, r2.data["code"]), (400, "invalid_credentials"))
+
+
+class ConfigModeTests(TestCase):
+    @override_settings(NEXUS_INTEGRATION_MODE="UNIVERSAL", NEXUS_ENABLED=False)
+    def test_universal_mode_always_reports_enabled(self):
+        r = APIClient().get("/api/nexus/config/")
+        self.assertEqual((r.status_code, r.json()["enabled"], r.json()["mode"]), (200, True, "UNIVERSAL"))
