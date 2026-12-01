@@ -100,6 +100,44 @@ class ConnectorSafetyTests(unittest.TestCase):
         self.assertFalse(agent.judge_tally_response('<RESPONSE><ERRORS>1</ERRORS></RESPONSE>', 'read_xml')[0])
         self.assertFalse(agent.judge_tally_response('<RESPONSE><CREATED>1</CREATED><ERRORS>1</ERRORS></RESPONSE>', 'import_xml')[0])
 
+    def test_bounded_read_enforces_wall_clock_deadline(self):
+        import io, time as _t
+        class Slow(io.BytesIO):
+            def read(self, n=-1):
+                _t.sleep(0.05); return b'x'
+        with self.assertRaises(TimeoutError):
+            agent.bounded_read(Slow(), deadline=_t.monotonic()+0.2)
+
+    def test_read_failure_returns_actual_error_and_is_marked_safe_to_retry(self):
+        self.job['payload']['operation'] = 'read_xml'
+        with patch.object(agent, 'validate_job', return_value=(b'<x/>', {'Content-Type': 'application/xml'})),              patch.object(agent, 'tally_post', side_effect=TimeoutError('Tally did not finish the response in time.')):
+            result = agent.execute_job(self.job, self.scope, self.identity)
+        self.assertFalse(result['success'])
+        self.assertIn('TimeoutError', result['error']); self.assertIn('safe to retry', result['error'])
+
+    def test_write_failure_still_requires_reconciliation(self):
+        with patch.object(agent, 'tally_post', side_effect=TimeoutError('slow')):
+            result = agent.execute_job(self.job, self.scope, self.identity)
+        self.assertIn('reconciliation required', result['error'])
+
+    def test_heartbeat_continues_while_a_job_is_blocked_in_tally(self):
+        import threading, time as _t
+        real_sleep = _t.sleep
+        beats, release = [], threading.Event()
+        cfg = {'token': 't', 'scope': dict(self.scope)}
+        def fake_api(origin, path, payload=None, token=''):
+            beats.append(_t.monotonic()); return 200, {'verified': True}
+        def blocked_job():
+            with agent.HB['lock']: agent.HB['busy'] = True
+            release.wait(2)
+            with agent.HB['lock']: agent.HB['busy'] = False
+        with patch.object(agent, 'api', fake_api), patch.object(agent, 'read_tally_identity', return_value=self.identity),              patch.object(agent, 'read_license_meta', return_value={}), patch.object(agent.time, 'sleep', lambda s: real_sleep(0.05)):
+            threading.Thread(target=agent.heartbeat_loop, args=('https://x', cfg), daemon=True).start()
+            real_sleep(0.2); job = threading.Thread(target=blocked_job); job.start()
+            before = len(beats); real_sleep(0.5)
+            self.assertGreater(len(beats), before + 3)   # heartbeats keep flowing during the blocked job
+            release.set(); job.join()
+
     def test_rejects_arbitrary_tdl_and_company_creation(self):
         for dangerous in ('<TDL><TDLMESSAGE><FUNCTION NAME="Run"/></TDLMESSAGE></TDL>',
                           '<COMPANY NAME="Unrelated"/>', '<VOUCHER ACTION="Delete"/>'):
