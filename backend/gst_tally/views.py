@@ -881,15 +881,8 @@ class BatchPartyDetailView(APIView):
         return Response({"success": True, "party": result_row(gstin, "Completed Manually", party)})
 
 class TallyMastersView(APIView):
-    """Step 4 master preparation (the work behind Confirm & Continue).
-
-    It costs several Tally round trips per master (hundreds for a large file; each is a
-    Connector relay job on the VPS), so a still-valid successful result for the same batch/company
-    is reused for a few minutes, and concurrent duplicate requests are refused instead of
-    re-running the same writes. ``force`` (explicit refresh) always re-reads Tally. Step 6 still
-    re-verifies company, licence and period live before any voucher is sent."""
-    REUSE_SECONDS = 300
-    LOCK_SECONDS = 180
+    """Step 4 master preparation. POST starts (or attaches to) the batch's one background job and returns immediately;
+    GET reports its progress and never touches Tally. See tally/master_job.py."""
 
     @staticmethod
     def fingerprint(batch, user, selected):
@@ -899,46 +892,40 @@ class TallyMastersView(APIView):
             selected, batch.company_gstin, batch.source_fingerprint)).encode()).hexdigest()
 
     def get(self, request, pk):
-        """Read-only status of master preparation: never starts work and never touches Tally. Lets the UI track an existing
-        preparation (MASTER_PREPARATION_IN_PROGRESS) without re-POSTing."""
-        from django.core.cache import cache
-        batch = get_object_or_404(GSTImportBatch, pk=pk)
-        selected = str((batch.company_details or {}).get("selected_tally_company") or "").strip()
-        selected = str(request.query_params.get("tally_company_name") or selected).strip()
-        result = cache.get(f"gst-masters-result:{self.fingerprint(batch, request.user, selected)}")
-        in_progress = cache.get(f"gst-masters-lock:{batch.pk}") is not None
-        return Response({"in_progress": in_progress, "result": result, "ready": bool(result and result.get("ready"))})
+        from .tally import master_job
+        job = master_job.latest(get_object_or_404(GSTImportBatch, pk=pk))
+        return Response(master_job.serialize(job) if job else {"status": "none", "in_progress": False, "ready": False})
 
     def post(self, request, pk):
-        import hashlib, logging, time
-        from django.core.cache import cache
+        from .tally import master_job
         batch = get_object_or_404(GSTImportBatch, pk=pk)
+        active = master_job.latest(batch)
+        if active and active.status in master_job.ACTIVE and not master_job.is_stale(active):
+            return Response(master_job.serialize(active), status=202)   # never alter a running job's company
         selected = str(request.data.get("tally_company_name") or "").strip()
-        force = request.data.get("force") is True
         if selected:
-            details = dict(batch.company_details or {})
-            details["selected_tally_company"] = selected
-            batch.company_details = details
+            batch.company_details = {**(batch.company_details or {}), "selected_tally_company": selected}
             batch.save(update_fields=["company_details"])
-        fingerprint = self.fingerprint(batch, request.user, selected)
-        result_key, lock_key = f"gst-masters-result:{fingerprint}", f"gst-masters-lock:{batch.pk}"
-        if not force:
-            reused = cache.get(result_key)
-            if reused is not None:
-                logging.getLogger(__name__).info("masters batch=%s reused cached result", batch.pk)
-                return Response({**reused, "reused": True})
-        if not cache.add(lock_key, 1, self.LOCK_SECONDS):
-            return Response({"detail": "Master preparation is already running for this file. Please wait a moment and retry.",
-                             "code": "MASTER_PREPARATION_IN_PROGRESS"}, status=409)
-        started = time.perf_counter()
-        try:
-            result = prepare_master_results(batch)
-        finally:
-            cache.delete(lock_key)
-            logging.getLogger(__name__).info("masters batch=%s prepared in %.2fs", batch.pk, time.perf_counter() - started)
-        if result.get("ready"):
-            cache.set(result_key, result, self.REUSE_SECONDS)
-        return Response(result)
+        agent = None
+        if getattr(settings, "TALLY_LOCAL_AGENT_REQUIRED", False):
+            from .connector import fingerprint as device_fingerprint, verify_for_batch
+            agent, snap, reason = verify_for_batch(request.user, device_fingerprint(request), batch)
+            if not agent:
+                return Response({"code": "TALLY_AGENT_OFFLINE", "reason": reason, "connection": snap, "message": {
+                    "CONNECTOR_NOT_FOUND": "The Connector is not paired with this browser.",
+                    "CONNECTOR_OFFLINE": "The Connector is offline.",
+                    "TALLY_NOT_RUNNING": "TallyPrime is not answering. Close any error dialog or restart it, then retry.",
+                    "WRONG_COMPANY_OPEN": "The open Tally company's GSTIN does not match this file.",
+                    "WRONG_COMPANY_NAME": "The open Tally company name does not match the selected company.",
+                }.get(reason, "Tally company verification is required.")}, status=409)
+        job, outcome = master_job.start(batch, agent, self.fingerprint(batch, request.user, selected),
+                                        force=request.data.get("force") is True)
+        if job is None:
+            return Response({"code": outcome.upper(), "message": "An import is running for this file." if outcome == "import_running"
+                             else "An earlier Tally write is still completing. Wait up to 3 minutes, then retry."}, status=409)
+        if outcome == "started":
+            master_job.run_in_background(job.job_id)
+        return Response(master_job.serialize(job), status=200 if outcome == "reused" else 202)
 
 class CompanyVerifyView(APIView):
     """Company Verification -> DB Storage step: verify the entered company by

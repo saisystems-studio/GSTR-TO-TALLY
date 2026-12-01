@@ -33,7 +33,7 @@ CONFIG_PATH = APP_DIR / 'credentials.dat'
 TALLY_URL = 'http://127.0.0.1:9000'
 API_PREFIX = '/api/gst-tally/local-agent/'
 HEALTH_PORT = 47831
-CONNECTOR_VERSION = '1.2.4'
+CONNECTOR_VERSION = '1.3.0'
 PROTOCOL_VERSION = 2   # /health exposes version, protocol and server.origin from this level
 class HealthState(TypedDict):
     paired: bool
@@ -483,6 +483,10 @@ def validate_job(job, scope, identity):
 def judge_tally_response(text, operation):
     """READ and WRITE acknowledgements differ. A write (import_*) must report no errors and at least one created/altered
     object. A read (read_*) legitimately has no CREATED/ALTERED counts; it fails only on a genuine Tally error."""
+    # Tally emits control characters (e.g. &#4;) and undeclared prefixes (UDF:Field) that strict XML rejects.
+    text = re.sub(r'&#(?:x0*[0-8bcef]|x0*1[0-9a-f]|0*(?:[0-8]|1[124-9]|2[0-9]|3[01]));', '', text, flags=re.IGNORECASE)
+    text = re.sub(r'[\x00-\x08\x0b\x0c\x0e-\x1f]', '', text)
+    text = re.sub(r'(</?)([A-Za-z_][\w.-]*):([A-Za-z_])', r'\1\2_\3', text)
     response = ET.fromstring(text)
     status = (response.findtext('.//HEADER/STATUS') or response.findtext('.//STATUS') or '1').strip()
     errors = int(response.findtext('.//ERRORS') or response.findtext('.//LINEERRORS') or '0')
@@ -592,6 +596,7 @@ def run(origin):
     failures = 0
     handled_job = False
     hb_started = False
+    last_job_at = float('-inf')
     while True:
         handled_job = False
         try:
@@ -633,7 +638,9 @@ def run(origin):
                                 job_gstin = ((job.get('scope') or {}).get('company_gstin') or scope['company_gstin'])
                                 with HB['lock']:
                                     cached = HB['identity'] if time.monotonic() - HB['identity_at'] < 20 else None
-                                identity = cached if cached and cached.get('company_gstin') == job_gstin else read_tally_identity(job_gstin)
+                                # A write must never rely on a cached company: re-read what is actually open right now.
+                                is_read = str((job.get('payload') or {}).get('operation') or '').startswith('read_')
+                                identity = cached if is_read and cached and cached.get('company_gstin') == job_gstin else read_tally_identity(job_gstin)
                                 result = execute_job(job, scope, identity)
                             finally:
                                 with HB['lock']:
@@ -661,7 +668,11 @@ def run(origin):
             if HEALTH['server']: HEALTH['server']['last_status'] = 'unreachable'
             failures += 1
             logging.warning('Connector will retry (%s).', type(exc).__name__)
-        time.sleep(0 if handled_job and not failures else random.uniform(2, 4) if not failures else random.uniform(1, min(60, 2**min(failures, 6))))
+        if handled_job:
+            last_job_at = time.monotonic()
+        # A run sends its next request only after receiving the previous result: poll quickly while one is in progress.
+        in_run = not failures and time.monotonic() - last_job_at < 15
+        time.sleep(0 if handled_job and not failures else 0.3 if in_run else random.uniform(2, 4) if not failures else random.uniform(1, min(60, 2**min(failures, 6))))
 
 
 def main():

@@ -18,6 +18,14 @@ def connection_snapshot():
     result['state'] = result['company_state']
     result['company'] = result['company_name']
     result['gstin'] = result['company_gstin']
+    # Say WHY the GSTIN is blank: an unreachable Tally is not an unreadable GSTIN.
+    if not result['connected']:
+        result.update(failure_type='TALLY_NOT_REACHABLE', message='The Connector is offline. Start it and retry.')
+    elif not result['tally_reachable']:
+        result.update(failure_type='TALLY_NOT_REACHABLE', message='The Connector is online but TallyPrime is not answering. '
+                      'Close any open error dialog in TallyPrime, or restart it, then retry.')
+    elif not result['company_name']:
+        result.update(failure_type='TALLY_COMPANY_NOT_DETECTED', message='TallyPrime is running but no single company could be identified.')
     return result
 
 

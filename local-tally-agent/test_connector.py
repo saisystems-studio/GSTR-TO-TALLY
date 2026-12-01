@@ -95,6 +95,10 @@ class ConnectorSafetyTests(unittest.TestCase):
         self.assertFalse(agent.judge_tally_response('<RESPONSE><CREATED>0</CREATED><ERRORS>0</ERRORS></RESPONSE>', 'import_xml')[0])
         self.assertTrue(agent.judge_tally_response('<RESPONSE><CREATED>2</CREATED><ERRORS>0</ERRORS></RESPONSE>', 'import_xml')[0])
 
+    def test_tally_control_characters_and_undeclared_prefixes_are_accepted(self):
+        raw = '<ENVELOPE><LEDGER NAME="A"><PARENT>&#4; Primary</PARENT><X>&#x4;</X><UDF:F>1</UDF:F><N>&#10;&#8377;</N></LEDGER></ENVELOPE>'
+        self.assertTrue(agent.judge_tally_response(raw, 'read_xml')[0])
+
     def test_genuine_read_errors_and_write_errors_are_preserved(self):
         self.assertFalse(agent.judge_tally_response('<RESPONSE><LINEERROR>Company not found</LINEERROR></RESPONSE>', 'read_xml')[0])
         self.assertFalse(agent.judge_tally_response('<RESPONSE><ERRORS>1</ERRORS></RESPONSE>', 'read_xml')[0])
