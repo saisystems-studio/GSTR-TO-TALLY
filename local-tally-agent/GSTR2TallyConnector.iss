@@ -58,12 +58,28 @@ var
 
 procedure StopConnector();
 var
-  Rc: Integer;
+  Rc, I: Integer;
   Q: String;
 begin
-  { Only the process whose executable path is exactly this installation's file; never another installation's Connector. }
+  { 1) Exact-path match first. 2) Then a fallback by image name: for elevated / other-session processes ExecutablePath reads
+    back empty, which left the executable locked and made the upgrade fail. The installer is elevated, so taskkill can end
+    them; a machine install has one Connector. }
   Q := '$p=''' + ExpandConstant('{app}\{#MyAppExeName}') + '''; Get-CimInstance Win32_Process -Filter "Name=''{#MyAppExeName}''" | Where-Object { $_.ExecutablePath -eq $p } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }';
   Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'), '-NoProfile -NonInteractive -WindowStyle Hidden -Command "' + Q + '"', '', SW_HIDE, ewWaitUntilTerminated, Rc);
+  for I := 1 to 10 do
+  begin
+    Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /T /IM {#MyAppExeName}', '', SW_HIDE, ewWaitUntilTerminated, Rc);
+    { taskkill exit 128 = no such process: nothing is holding the file any more. }
+    if Rc = 128 then Break;
+    Sleep(500);
+  end;
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+begin
+  { Stop before any file is copied so the replace never hits a locked executable. }
+  StopConnector();
+  Result := '';
 end;
 
 procedure CurPageChanged(CurPageID: Integer);
