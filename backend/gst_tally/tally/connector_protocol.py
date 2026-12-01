@@ -27,6 +27,11 @@ def operation(body, headers):
     return 'import_xml' if verb in ('import', 'import data') else 'read_xml'
 
 
+def is_read_operation(op):
+    """Reads (read_xml / read_json) change nothing in Tally and may be retried or dropped; imports (import_*) must never be."""
+    return str(op).startswith('read_')
+
+
 def canonical(root):
     return (root.tag, tuple(sorted(root.attrib.items())), (root.text or '').strip(),
             tuple(canonical(child) for child in root))
