@@ -2834,17 +2834,23 @@ def prepare_master_results(batch, client=None):
     # indistinguishable from "preparation never ran" and permanently blocked
     # Continue to Voucher Preview, where mismatched vouchers are meant to be
     # reviewed and fixed in the first place.
-    ready = bool(connected and company_status != "Incomplete")
+    master_summary = _master_summary_by_category(rows)
+    # Generate Vouchers is enabled only when every required master was actually created/verified in Tally: a failed master row
+    # (could not be created, or exists with a wrong configuration) blocks it, with the exact reason.
+    failed_masters = [row for row in rows if "failed" in str(row.get("status", "")).casefold()]
+    ready = bool(connected and company_status != "Incomplete" and not failed_masters)
     message = (
         "Tally company verified successfully using GSTIN."
         if ready
         else (
             verification["message"]
             if not connected
+            else (f"{len(failed_masters)} required master(s) could not be created or verified in Tally. "
+                  f"First: {failed_masters[0].get('name', '')}: {failed_masters[0].get('message', '')}")
+            if failed_masters
             else "The selected Tally company details are incomplete."
         )
     )
-    master_summary = _master_summary_by_category(rows)
     print("=== MASTER PREPARATION BATCH ===", batch.id)
     print("=== MASTER ROW COUNT ===", len(rows))
     print(
