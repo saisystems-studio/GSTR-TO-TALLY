@@ -2022,7 +2022,7 @@ export function Step6ImportScreen({ batch, result, jobStatus, pauseAction, vouch
         <main className="step6-center-card">
           <h2>{title}</h2>
           {previouslyImported > 0 && <p role="status">{`All ${fmtNum(previouslyImported)} records in this file were imported earlier for this company. Nothing new was sent to Tally.`}</p>}
-          {!previouslyImported && !result && !stalledMessage && <p>{jobStatus ? 'Please wait while vouchers are being imported...' : loading ? 'Waiting for the server to start the import…' : 'No import is running for this batch and nothing has been sent to Tally.'}</p>}
+          {!previouslyImported && !result && !stalledMessage && <p role="status" aria-live="polite">{jobStatus ? (jobStatus.stage || 'Starting the import...') : loading ? 'Waiting for the server to start the import…' : 'No import is running for this batch and nothing has been sent to Tally.'}</p>}
           {noRecords && <p role="alert">No valid invoice records available for import. {batch?.upload_status_message || 'The file was read but contained no invoices that can be sent to Tally (unsupported layout, all rows filtered, or the return genuinely has no invoices).'} Go back and check the upload summary.</p>}
           {!result && stalledMessage && <div className="import-stalled-banner" role="alert" style={{ background: '#fef2f2', border: '1px solid #fecaca', color: '#991b1b', borderRadius: 8, padding: '10px 12px', margin: '8px 0', fontSize: 14 }}>
             <p style={{ margin: '0 0 8px' }}>{stalledMessage}</p>

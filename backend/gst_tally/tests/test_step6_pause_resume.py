@@ -120,7 +120,9 @@ class PauseResumeImportTests(TestCase):
         that last call into the job's VERIFYING status."""
         seen = []
 
-        def progress(processed, total, results_so_far, current_invoice):
+        def progress(processed, total, results_so_far, current_invoice, stage=""):
+            if stage:
+                return   # display-only stage update
             seen.append((processed, total, len(results_so_far)))
 
         client = ScriptedClient()

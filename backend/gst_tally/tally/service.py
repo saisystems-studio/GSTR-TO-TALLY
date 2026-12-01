@@ -3414,6 +3414,16 @@ def _stop_if_unresolved(uncertain, rows, chunk_size):
 def import_batch(batch, client=None, progress_callback=None, should_pause_callback=None):
     client = client or TallyClient()
     logger.info("IMPORT START batch_id=%s", batch.id)
+
+    def stage(text, processed=0, total=0, rows=()):
+        """Tell the job what is happening now. Display only: never affects what is sent."""
+        if progress_callback:
+            try:
+                progress_callback(processed, total, list(rows), "", stage=text)
+            except Exception:
+                logger.exception("Tally import stage update failed (non-fatal)")
+
+    stage("Verifying the Tally company")
     status = odbc_company_status(
         requested_company=_selected_company(batch),
         read_client=client,
@@ -3734,6 +3744,7 @@ def import_batch(batch, client=None, progress_callback=None, should_pause_callba
             query_to,
         )
         try:
+            stage("Reading existing vouchers from Tally", 0, len(vouchers))
             preflight = query_vouchers(
                 client,
                 target_name,
@@ -3845,7 +3856,9 @@ def import_batch(batch, client=None, progress_callback=None, should_pause_callba
     except Exception as odbc_exc:
         if _is_relay(client):
             # A failed read propagates: never create blindly through the Connector.
-            existing_names, existing_gstins, existing_master_details = bulk_masters(client)
+            stage("Reading masters from Tally", 0, len(vouchers))
+            existing_names, existing_gstins, existing_master_details = bulk_masters(
+                client, ["Ledger", *(t for t in ("Stock Item", "Unit") if any(m["master_type"] == t for m in masters))])
             master_lookup_source = "HTTP"
         elif _json_writes():
             existing_names, existing_gstins, existing_master_details = {}, {}, {}
@@ -3911,7 +3924,12 @@ def import_batch(batch, client=None, progress_callback=None, should_pause_callba
         actual_name = matched_raw or canonical_name
         if matched_raw:
             repaired = False
-            actual_properties = ledger_details(matched_raw, target_name, client)
+            # Live properties come from this run's one bulk read; only a ledger it does not prove valid is read on its own.
+            actual_properties = existing_master_details.get(matched_raw.casefold()) if _is_relay(client) else None
+            if not actual_properties or not _verify_master_properties(master, actual_properties)["valid"]:
+                if _is_relay(client):
+                    stage(f"Checking master {matched_raw}"[:100], 0, len(vouchers))
+                actual_properties = ledger_details(matched_raw, target_name, client)
             if not actual_properties.get("exists") and not _is_live(client):
                 actual_properties = existing_master_details.get(
                     matched_raw.casefold()
@@ -4526,6 +4544,8 @@ def import_batch(batch, client=None, progress_callback=None, should_pause_callba
             row["idempotency_key"]: row
             for row in TallyVoucherMapping.objects.filter(
                 idempotency_key__in=candidate_mapping_keys,
+                # Another company with the same GSTIN is a different set of books.
+                tally_company=target_name,
                 import_status__in=[
                     "Imported",
                     "Unknown",
@@ -4591,6 +4611,8 @@ def import_batch(batch, client=None, progress_callback=None, should_pause_callba
                 break
             batch_count = chunk_number
             total_xml_bytes += len(batch_payload)
+            stage(f"Sending vouchers {len(batch_results) + 1}-{len(batch_results) + len(batch_items)} of {len(clean_batch_candidates)} to Tally",
+                  len(batch_results), len(clean_batch_candidates), batch_results)
             logger.info("TALLY SEND START batch_id=%s chunk_number=%s voucher_count=%s", batch.id, chunk_number, len(batch_items))
             send_started = time.perf_counter()
             response, uncertain = _send_voucher_chunk(client, batch_payload)
@@ -4617,13 +4639,14 @@ def import_batch(batch, client=None, progress_callback=None, should_pause_callba
                     progress_callback(len(batch_results), len(clean_batch_candidates), batch_results, "")
                 continue
             persist_started = time.perf_counter()
+            stage("Confirming the vouchers in Tally", len(batch_results), len(clean_batch_candidates), batch_results)
             _persist_confirmed_batch(
                 client, batch, batch_items, response, target_name,
                 lambda v: _key(company["gstin"], v, batch.company_scope_id or scope_id),
                 invoices_by_id, batch_results)
             persistence_elapsed_ms += (time.perf_counter() - persist_started) * 1000
             if progress_callback:
-                progress_callback(len(batch_results), len(clean_batch_candidates), batch_results, "")
+                stage("Batch confirmed in Tally", len(batch_results), len(clean_batch_candidates), batch_results)
         batch_elapsed_ms = (time.perf_counter() - batch_started) * 1000
         logger.info(
             "IMPORT PERFORMANCE vouchers=%s batches=%s xml_bytes=%s total_ms=%.1f tally_post_ms=%.1f persistence_ms=%.1f tally_post_requests=%s verification_requests=0",
@@ -4706,7 +4729,12 @@ def import_batch(batch, client=None, progress_callback=None, should_pause_callba
                 continue
             if not _voucher_balance(candidate)["balanced"]:
                 continue
-            if existing_mappings.get(_key(company["gstin"], candidate, batch.company_scope_id or scope_id)):
+            mapping = existing_mappings.get(_key(company["gstin"], candidate, batch.company_scope_id or scope_id))
+            # Same rule as the per-voucher path: Tally accepted it earlier but it cannot be found -> never resent.
+            # A local row with no Tally identifier and no Tally voucher never reached the books.
+            if mapping and (not preflight.get("query_valid") or (
+                    mapping.get("import_status") in ("Unknown", WRITE_ACCEPTED_PENDING_DB_STATUS)
+                    and mapping.get("tally_voucher_identifier"))):
                 continue
             if find_voucher(tally_vouchers, candidate):
                 continue
@@ -4739,6 +4767,8 @@ def import_batch(batch, client=None, progress_callback=None, should_pause_callba
                 if should_pause_callback and should_pause_callback():
                     paused_in_prepass = True
                     break
+                stage(f"Sending vouchers {len(prepass_ids) + 1}-{len(prepass_ids) + len(batch_items)} of {len(prepass_items)} to Tally",
+                      len(prepass_ids), total_eligible_vouchers, results)
                 logger.info("TALLY SEND START batch_id=%s chunk_number=%s voucher_count=%s (hybrid)",
                             batch.id, chunk_number, len(batch_items))
                 response, uncertain = _send_voucher_chunk(client, batch_payload)
@@ -4747,6 +4777,7 @@ def import_batch(batch, client=None, progress_callback=None, should_pause_callba
                     f"Tally's batch response was not a clean count (created={response.created} altered={response.altered} "
                     f"errors={response.errors} ignored={response.ignored} exceptions={response.exceptions} "
                     f"cancelled={response.cancelled}); each voucher was resolved by read-back instead.")
+                stage("Confirming the vouchers in Tally", len(prepass_ids), total_eligible_vouchers, results)
                 # An unclean chunk is resolved voucher-by-voucher by read-back below and is never resent; later chunks hold different
                 # vouchers, so sending continues (stopping here pushed every later voucher onto the slow per-voucher path).
                 _persist_confirmed_batch(
@@ -4757,7 +4788,7 @@ def import_batch(batch, client=None, progress_callback=None, should_pause_callba
                 prepass_ids.update(v["invoice_id"] for v in batch_items)
                 if progress_callback:
                     try:
-                        progress_callback(len(prepass_ids), total_eligible_vouchers, results, "")
+                        stage("Batch confirmed in Tally", len(prepass_ids), total_eligible_vouchers, results)
                     except Exception:
                         logger.exception("Tally import progress callback failed (non-fatal)")
             for voucher in prepass_ambiguous:
@@ -4773,6 +4804,7 @@ def import_batch(batch, client=None, progress_callback=None, should_pause_callba
                         len(prepass_items), len(prepass_ambiguous), (time.perf_counter() - prepass_started) * 1000)
     paused = paused or paused_in_prepass
     attempted += len(prepass_ids)
+    stage("Checking the remaining vouchers", len(prepass_ids), total_eligible_vouchers, results)
     for voucher_index, voucher in enumerate(vouchers):
         # Checked before any Tally I/O for this voucher -- so a pause never
         # interrupts a write already in flight, only ever stops the loop
