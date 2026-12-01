@@ -67,3 +67,9 @@ test('a genuinely empty file still says there are no records', async () => {
   await render({ batch: { id: 13, file_name: 'a.json', duplicate_rows: 0, imported_rows: 0 }, voucherResult: { summary: { total: 0 } } })
   expect(text()).toContain('No Valid Invoice Records')
 })
+
+test('a running import shows its actual stage and the counts confirmed so far', async () => {
+  await render({ jobStatus: { status: 'RUNNING', stage: 'Sending vouchers 101-200 of 594 to Tally', total: 619, processed: 100, imported: 100, started_at: new Date().toISOString() } })
+  expect(text()).toContain('Sending vouchers 101-200 of 594 to Tally')
+  expect(text()).toContain('100 of 619 processed')
+})
