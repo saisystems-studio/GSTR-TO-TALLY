@@ -1,6 +1,8 @@
 """Outbound connector API. Credentials never enter browser responses or logs."""
 import hashlib
+import hmac
 import re
+import secrets
 from django.core.cache import cache
 import uuid
 from datetime import timedelta
@@ -219,6 +221,42 @@ class PairView(APIView):
         row.save(update_fields=['owner', 'browser_device'])
         cache.set(f'pair-bound:{row.enrollment_id}', 1, PAIRING_ABANDONED_SECONDS)
         return Response({'paired': True})
+
+
+class RelinkView(APIView):
+    """Rediscovery of an already paired Connector by another browser on its PC. The Connector, reachable only over that PC's
+    loopback, answers a single-use challenge with its pairing credential; the signed-in account must own the device."""
+
+    def post(self, request):
+        fp = fingerprint(request)
+        if not fp:
+            raise ValidationError('This browser could not be identified. Reload the page and try again.')
+        challenge, slot = str(request.data.get('challenge', '')), f'relink:{request.user.pk}:{digest(fp)}'
+        if not challenge:
+            challenge = secrets.token_urlsafe(32)
+            cache.set(slot, challenge, 120)
+            return Response({'challenge': challenge})
+        expected = cache.get(slot)
+        cache.delete(slot)
+        if not expected or not hmac.compare_digest(expected.encode(), challenge.encode()):
+            return Response({'code': 'CHALLENGE_EXPIRED', 'detail': 'The Connector check expired. Retry.'}, status=400)
+        agent = LocalTallyAgent.objects.select_related('device__license__customer').filter(
+            pk=request.data.get('agent_id') if str(request.data.get('agent_id', '')).isdigit() else 0).first()
+        sign = lambda purpose: hmac.new(agent.token_hash.encode(), f'{purpose}|{challenge}'.encode(), hashlib.sha256).hexdigest()
+        if not agent or not hmac.compare_digest(sign('relink').encode(), str(request.data.get('signature', '')).encode()):
+            return Response({'code': 'CONNECTOR_PROOF_INVALID', 'detail': 'This Connector\'s pairing is no longer valid on the server.'}, status=403)
+        if agent.device.license.customer_id != request.user.pk:
+            allowed = serial_authorized(request.user, agent.detected_serial)
+            return Response({'code': 'CONNECTOR_OTHER_ACCOUNT', 'can_switch': allowed,
+                             'detail': 'The Connector on this PC is paired with another account.' + (
+                                 ' You can switch this PC to your account.' if allowed else
+                                 ' Your account is not licensed for the Tally serial on this PC.'),
+                             **({'challenge': challenge, 'switch_ticket': sign('switch')} if allowed else {})}, status=409)
+        if agent.device.status != LicensedDevice.ACTIVE or not license_allowed(agent.device.license):
+            return Response({'code': 'DEVICE_NOT_AUTHORIZED', 'detail': 'This device or its license is not authorised. Use device transfer.'}, status=403)
+        LocalTallyAgent.objects.filter(pk=agent.pk).update(browser_device=fp)
+        agent.refresh_from_db()
+        return Response({'linked': True, **snapshot(agent)})
 
 
 class ClaimEnrollmentView(PublicConnectorView):
