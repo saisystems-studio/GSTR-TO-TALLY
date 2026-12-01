@@ -25,6 +25,7 @@ import {
   getImportBatch,
   getTallyConnection,
   getConnectorStatus,
+  connectorRelink,
   pairConnectorEnrollment,
   getTallyImportJobStatus,
   pauseTallyImportJob,
@@ -43,6 +44,7 @@ import { chooseAnotherFile, duplicateFileNoticeFromError } from '../utils/duplic
 import { finalImportToast } from '../utils/importOutcome'
 import { licenseFailureUi } from '../utils/licenseSecurityUi'
 import { getProcessingStage, getProcessingVisualMode, PROCESSING_READY_COMPLETE_MS } from '../utils/processingAnimation'
+import { relinkConnector, switchConnectorAccount } from '../utils/connectorLink'
 import { liveTallyText } from '../utils/liveTally'
 import { masterProgressText, waitForMasterJob } from '../utils/masterJob'
 import { buildPrepState, canStartImport, companyDetailsReadiness, confirmMastersReadiness, defaultFileFormat, detectFileFormat, fileFormatExtension, filterMastersRows, isTallyConnectionReady, mastersSummaryFromRows, normalizeCompanyVerificationResult, readyBreakdownText, searchMastersRows, shouldAutoStartImport, tallyConnectionErrorMessage, FILE_FORMATS, fileFormatAccept } from '../utils/workflowState'
@@ -1024,6 +1026,27 @@ function TallyConnectionIndicator({ status }) {
       pairNow(enrollment)
     }
   }, [state, health, pairNow])
+  // Paired on this PC, but the server does not know this browser (other browser, cleared data, other account): prove it once
+  // per page load; afterwards only by the Retry button.
+  const [link, setLink] = useState(null)
+  const linkTried = useRef(false)
+  const relink = useCallback(async () => {
+    setLink({ busy: true })
+    try {
+      await relinkConnector(connectorRelink, CONNECTOR_HEALTH_URL)
+      setLink(null)
+      getConnectorStatus().catch(() => {})
+    } catch (error) { setLink({ error: error?.message || 'The Connector could not be reconnected.', code: error?.code, ticket: error?.switch_ticket ? error : null }) }
+  }, [])
+  useEffect(() => {
+    if (state !== 'reconnecting' || !status || pairingSaved || linkTried.current) return
+    linkTried.current = true
+    relink()
+  }, [state, status, pairingSaved, relink])
+  const switchAccount = async () => {
+    if (!window.confirm('Use this PC\'s Connector with your account? The account paired now will have to pair again on this PC.')) return
+    try { await switchConnectorAccount(link.ticket, CONNECTOR_HEALTH_URL); setLink(null) } catch (error) { setLink({ error: error.message }) }
+  }
   // Success: show the tick briefly, toast top-right, close the popup.
   useEffect(() => {
     if (!open || !connected) return undefined
@@ -1071,6 +1094,13 @@ function TallyConnectionIndicator({ status }) {
     {open && createPortal(<div className="modal-backdrop" onMouseDown={event => event.target === event.currentTarget && setOpen(false)}>
       <div className="modal tally-connect-modal" role="dialog" aria-modal="true" aria-label="Tally Connection">
         <div className="modal-head"><h2>Tally Connection</h2><button type="button" onClick={() => setOpen(false)} aria-label="Close">×</button></div>
+        {link?.error && !connected && <section className="connector-required-card" role="alert">
+          <strong>{link.code === 'CONNECTOR_OTHER_ACCOUNT' ? 'Connector Paired With Another Account' : 'Reconnect This Browser'}</strong>
+          <p>{link.error}</p>
+          {link.ticket && <button type="button" className="connector-download-button" onClick={switchAccount}>Switch This PC to My Account</button>}
+          {link.code === 'CONNECTOR_UPDATE_REQUIRED' && <a className="connector-download-button" href={status?.download_url || '/gstr2tally/downloads/GSTR2TallyConnectorSetup.exe'} download>Download Connector</a>}
+          <button type="button" className="connector-download-button" onClick={relink}>Retry</button>
+        </section>}
         <ConnectorStatusPanel status={status} state={state} health={health} connected={connected} licenseBlocked={licenseBlocked}
           pairing={pairing} onPair={retryPairing} onRetry={refresh} />
       </div>

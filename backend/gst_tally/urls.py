@@ -39,6 +39,7 @@ urlpatterns = [
     path("local-agent/enroll/", connector.EnrollView.as_view()),
     path("local-agent/pair/", connector.PairView.as_view()),
     path("local-agent/enroll/claim/", connector.ClaimEnrollmentView.as_view()),
+    path("local-agent/relink/", connector.RelinkView.as_view()),
     path("local-agent/status/", connector.StatusView.as_view()),
     path("local-agent/heartbeat/", connector.HeartbeatView.as_view()),
     path("local-agent/next-job/", connector.NextJobView.as_view()),
