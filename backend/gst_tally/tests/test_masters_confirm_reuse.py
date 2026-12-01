@@ -60,3 +60,17 @@ class MastersConfirmReuseTests(TestCase):
         with patch(VIEW, return_value={"ready": True}) as prep:
             self.assertEqual(self.post().status_code, 200)
         prep.assert_called_once()
+
+    def test_status_get_is_read_only_and_tracks_an_existing_preparation(self):
+        cache.add(f"gst-masters-lock:{self.batch.pk}", 1, 60)
+        with patch(VIEW) as prep:
+            running = self.client_api.get(self.url, {"tally_company_name": "A"}).json()
+        prep.assert_not_called()
+        self.assertTrue(running["in_progress"]); self.assertFalse(running["ready"])
+        cache.delete(f"gst-masters-lock:{self.batch.pk}")
+        with patch(VIEW, return_value={"ready": True, "n": 1}):
+            self.post()
+        with patch(VIEW) as prep:
+            done = self.client_api.get(self.url, {"tally_company_name": "A"}).json()
+        prep.assert_not_called()
+        self.assertTrue(done["ready"]); self.assertFalse(done["in_progress"])

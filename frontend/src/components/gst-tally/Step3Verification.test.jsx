@@ -23,6 +23,15 @@ beforeEach(() => {
 
 const render = async props => { await act(async () => { root.render(<Step3Verification {...props} />) }) }
 
+test('a re-created verification result never fires another prepare request', async () => {
+  const onConfirmMasters = vi.fn()
+  const base = { companyInfo: null, confirmLoading: false, confirmDone: false, confirmError: '', onSelectGstin: () => {}, onConfirmMasters, onRetryLicense: () => {} }
+  await render({ ...base, licenseResult: good(), companyResult: company })
+  await render({ ...base, licenseResult: good(), companyResult: company })          // new object identity, same outcome
+  await render({ ...base, licenseResult: good(), companyResult: { ...company } })
+  expect(onConfirmMasters).toHaveBeenCalledTimes(1)
+})
+
 test('hook order is stable across loading -> failure -> success -> auto-navigation (no React #310)', async () => {
   const errors = []
   const spy = vi.spyOn(console, 'error').mockImplementation((...a) => errors.push(String(a[0])))
