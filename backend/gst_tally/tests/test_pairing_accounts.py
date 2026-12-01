@@ -29,8 +29,8 @@ class PairingAccountTests(TestCase):
                                           licensed_tally_serial=SERIALS[name], status="ACTIVE", allowed_devices=1)
         self.public = APIClient()
 
-    def enrollment(self, name, report=None):
-        poll, proof, installation = f"{name}-poll", f"{name}-proof", str(uuid.uuid4())
+    def enrollment(self, name, report=None, installation=None):
+        poll, proof, installation = f"{name}-poll", f"{name}-proof", installation or str(uuid.uuid4())
         body = {"installation_id": installation, "poll_hash": sha(poll), "proof_hash": sha(proof)}
         eid = self.public.post("/api/gst-tally/local-agent/enroll/", body, format="json").json()["enrollment_id"]
         if report:
@@ -82,11 +82,41 @@ class PairingAccountTests(TestCase):
         self.assertEqual((refused.status_code, refused.json()["code"]), (400, "pairing_owned_elsewhere"))
         self.assertEqual(ConnectorEnrollment.objects.get().owner, self.users["first"])
 
-    def test_two_accounts_both_authorised_for_the_serial_never_displace_each_other(self):
+    def test_an_authorised_pairing_in_progress_is_protected_until_abandoned(self):
         item = self.enrollment("second", SERIALS["second"])
         self.assertEqual(self.pair("first", item).status_code, 200)
         with mock.patch.object(connector, "serial_authorized", return_value=True):
-            self.assertEqual(self.pair("second", item).status_code, 400)
+            refused = self.pair("second", item)
+            self.assertEqual((refused.status_code, refused.json()["reason_code"]), (400, "PAIRING_IN_PROGRESS"))
+            cache.delete(f"pair-bound:{item['eid']}")   # 15 minutes later
+            self.assertEqual(self.pair("second", item).status_code, 200)
+
+    def test_an_expired_pairing_is_replaced_by_the_connectors_fresh_one(self):
+        item = self.enrollment("second", SERIALS["second"])
+        self.assertEqual(self.pair("first", item).status_code, 200)
+        ConnectorEnrollment.objects.update(expires_at=timezone.now() - timedelta(seconds=1))
+        self.assertEqual(self.claim(item, SERIALS["second"]).status_code, 410)   # the Connector discards it and enrols again
+        fresh = self.enrollment("second", SERIALS["second"], installation=item["installation"])
+        self.assertEqual(self.pair("second", fresh).status_code, 200)
+        self.assertEqual(self.claim(fresh, SERIALS["second"]).status_code, 200)
+
+    def test_an_installation_paired_with_one_account_is_never_moved_to_another(self):
+        item = self.enrollment("first", SERIALS["first"])
+        self.pair("first", item)
+        self.assertEqual(self.claim(item, SERIALS["first"], "a" * 64).status_code, 200)
+        copy = self.enrollment("second", SERIALS["second"], installation=item["installation"])
+        self.assertEqual(self.pair("second", copy).status_code, 200)
+        refused = self.claim(copy, SERIALS["second"], "b" * 64)
+        self.assertEqual((refused.status_code, refused.json()["reason_code"]), (409, "INSTALLATION_PAIRED_ELSEWHERE"))
+        agent = LocalTallyAgent.objects.get()
+        self.assertEqual((agent.device.license.customer, agent.token_hash), (self.users["first"], sha("a" * 64)))
+
+    def test_the_same_account_may_pair_its_installation_again(self):
+        for number, token in ((1, "a" * 64), (2, "b" * 64)):
+            item = self.enrollment("first", SERIALS["first"], installation="11111111-1111-4111-8111-111111111111")
+            self.pair("first", item)
+            self.assertEqual(self.claim(item, SERIALS["first"], token).status_code, 200, number)
+        self.assertEqual(LocalTallyAgent.objects.get().token_hash, sha("b" * 64))
 
     def test_no_takeover_without_proof_or_a_fresh_serial_from_the_connector(self):
         item = self.enrollment("second")
