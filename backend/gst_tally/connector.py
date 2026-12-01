@@ -92,6 +92,10 @@ def verify_for_batch(user, device_fingerprint, batch=None):
         have = str(agent.detected_company_gstin or '').strip().upper()
         if want and want != have:
             return None, snap, 'WRONG_COMPANY_OPEN'
+        sel = str((getattr(batch, 'company_details', None) or {}).get('selected_tally_company') or '').strip().lower()
+        cur = str(agent.detected_company_name or '').strip().lower()
+        if sel and cur and sel != cur:
+            return None, snap, 'WRONG_COMPANY_NAME'
     return agent, snap, ''
 
 

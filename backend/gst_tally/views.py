@@ -1044,7 +1044,8 @@ class TallyImportView(APIView):
                 "CONNECTOR_OFFLINE": "Connector is offline.",
                 "TALLY_NOT_RUNNING": "Tally is not running or not reachable.",
                 "COMPANY_VERIFICATION_REQUIRED": "Tally company verification is required.",
-                "WRONG_COMPANY_OPEN": "The wrong company is open in Tally.",
+                "WRONG_COMPANY_OPEN": "The open Tally company's GSTIN does not match the selected company.",
+                "WRONG_COMPANY_NAME": "The open Tally company name does not match the selected company.",
             }
             return Response({"code": "TALLY_AGENT_OFFLINE", "reason": reason,
                              "message": f"{messages.get(reason, 'Tally connection failed.')} No vouchers were sent.",
