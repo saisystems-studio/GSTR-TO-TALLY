@@ -3433,6 +3433,26 @@ def _stop_if_unresolved(uncertain, rows, chunk_size):
             "Nothing more was sent. Wait for Tally to finish, then Retry: vouchers already in Tally are not sent again.")
 
 
+def _require_duplicate_check_coverage(vouchers, period_from, period_to):
+    """Existing vouchers are read only for the financial year in which the open period ends. Under a longer period, invoices of
+    an earlier year could not be checked for duplicates, so nothing is sent until that year alone is open."""
+    covered_from = financial_year_details(period_to)["start"]
+    unchecked = [d for d in (_iso_date(v.get("invoice_date")) for v in vouchers) if d and period_from <= d < covered_from]
+    if unchecked:
+        raise TallyConnectionError(
+            "TALLY_DUPLICATE_CHECK_UNAVAILABLE",
+            f"Tally's open period ({period_from:%d %b %Y} - {period_to:%d %b %Y}) covers more than one financial year, and "
+            f"{len(unchecked)} invoice(s) dated before {covered_from:%d %b %Y} cannot be checked for duplicates. Nothing was sent. "
+            "Set the period (Alt+F2) to the financial year of these invoices, then retry.")
+
+
+def _iso_date(value):
+    try:
+        return date.fromisoformat(str(value or "")[:10])
+    except ValueError:
+        return None
+
+
 def import_batch(batch, client=None, progress_callback=None, should_pause_callback=None):
     client = client or TallyClient()
     logger.info("IMPORT START batch_id=%s", batch.id)
@@ -3545,6 +3565,7 @@ def import_batch(batch, client=None, progress_callback=None, should_pause_callba
         stage("Reading the open period from Tally")
         period["period_from"], period["ending_at"] = read_open_period(client, target_name)
         period["books_from"] = read_books_from(client, target_name)
+        _require_duplicate_check_coverage(vouchers, period["period_from"], period["ending_at"])
     outside_period_ids = set()
     period_info = _period_payload(vouchers, period)
     # A batch spanning more than one source financial year is no longer a

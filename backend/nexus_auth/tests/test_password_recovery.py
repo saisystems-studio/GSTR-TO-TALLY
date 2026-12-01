@@ -1,5 +1,6 @@
 """Forgot / resend / reset password through the GSTR backend. Nexus is mocked here; these tests prove GSTR's own
 behaviour (neutral answers, cooldown, no false success, no secrets in logs). They do NOT prove email delivery."""
+from typing import Any
 from unittest import mock
 
 from django.core.cache import cache
@@ -18,8 +19,12 @@ class PasswordRecoveryTests(APITestCase):
     def setUp(self):
         cache.clear()
 
-    def forgot(self, identifier="ravi@example.com"):
-        return self.client.post(URL, {"identifier": identifier}, format="json")
+    def post(self, url: str, body: dict[str, str]) -> Any:
+        # DRF responses carry .data; the test client is typed as returning a plain HttpResponse.
+        return self.client.post(url, body, format="json")
+
+    def forgot(self, identifier="ravi@example.com") -> Any:
+        return self.post(URL, {"identifier": identifier})
 
     def test_success_is_neutral_and_returns_cooldown(self):
         with mock.patch("nexus_auth.views.call", return_value=NEUTRAL) as call:
@@ -73,13 +78,13 @@ class PasswordRecoveryTests(APITestCase):
 
     def test_reset_passes_code_and_password_and_maps_invalid_or_used_code(self):
         with mock.patch("nexus_auth.views.call", return_value={"message": "Password updated. You can sign in now."}) as call:
-            r = self.client.post("/api/nexus/password/reset/", {"identifier": "700456789", "token": "123456", "new_password": "Fresh#Pass9"}, format="json")
+            r = self.post("/api/nexus/password/reset/", {"identifier": "700456789", "token": "123456", "new_password": "Fresh#Pass9"})
         self.assertEqual(r.status_code, 200)
         self.assertEqual(call.call_args[0][1], "auth/reset-password/")
         self.assertEqual(call.call_args[0][2], {"identifier": "700456789", "token": "123456", "new_password": "Fresh#Pass9"})
         used = NexusError(400, "invalid_token", "This reset link is invalid or has expired.")
         with mock.patch("nexus_auth.views.call", side_effect=used):
-            r = self.client.post("/api/nexus/password/reset/", {"identifier": "700456789", "token": "123456", "new_password": "Fresh#Pass9"}, format="json")
+            r = self.post("/api/nexus/password/reset/", {"identifier": "700456789", "token": "123456", "new_password": "Fresh#Pass9"})
         self.assertEqual((r.status_code, r.data["code"]), (400, "invalid_token"))
 
     def test_codes_passwords_and_keys_never_reach_the_logs(self):
