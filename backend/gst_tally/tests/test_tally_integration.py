@@ -317,7 +317,7 @@ class TallyValidationTests(SimpleTestCase):
                          ["Buyer", "GST SALES @ 18%", "GST SALES @ 28%", "CGST", "SGST"])
 
     def test_native_json_master_and_response_follow_tally_jsonex_contract(self):
-        payload = build_json_master({"master_type": "Party", "name": "Buyer", "group": "Sundry Debtors",
+        payload = build_json_master({"company_books_from": "2025-04-01", "master_type": "Party", "name": "Buyer", "group": "Sundry Debtors",
                                      "gstin": "33AAACB2894G1ZJ", "state": "Tamil Nadu", "pincode": "625001"}, "Company D")
         self.assertEqual(payload["static_variables"][0], {"name": "svMstImportFormat", "value": "jsonex"})
         self.assertEqual(payload["tallymessage"][0]["metadata"]["type"], "Ledger")

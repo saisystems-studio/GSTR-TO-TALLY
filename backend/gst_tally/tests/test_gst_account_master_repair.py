@@ -891,7 +891,8 @@ class RequestPayloadNeverBlankTests(TestCase):
         is the one legitimate exception and must NOT raise."""
         from gst_tally.tally.service import _assert_gst_master_payload_complete
 
-        master = {"master_type": "Purchase", "name": "GST Purchase 18%", "group": "Purchase Accounts", "gst_rate": "18"}
+        master = {"master_type": "Purchase", "name": "GST Purchase 18%", "group": "Purchase Accounts", "gst_rate": "18",
+                  "company_books_from": "2025-04-01"}
         incomplete_payload = {"tallymessage": [{
             "metadata": {"type": "Ledger", "name": "GST Purchase 18%", "action": "alter"},
             "parent": "Purchase Accounts", "taxtype": "Others", "gstapplicable": TALLY_APPLICABLE,

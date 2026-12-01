@@ -108,6 +108,8 @@ class FakeTally:
             return json.dumps({"status": "1", "data": {"import_result": {"created": len(messages)}}}).encode()
         self.reads += 1
         root = ET.fromstring(body)
+        if root.findtext("./HEADER/SUBTYPE") == "Company":
+            return b"<ENVELOPE><BODY><COMPANY><BOOKSFROM>20250401</BOOKSFROM></COMPANY></BODY></ENVELOPE>"
         kind = root.findtext(".//COLLECTION/TYPE")
         assert kind in ("Ledger", "Stock Item", "Unit"), f"unsafe collection type {kind}"
         rows = "".join(f'<LEDGER NAME="{n}"><PARENT>Indirect Expenses</PARENT></LEDGER>' for n in self.ledgers) if kind == "Ledger" else ""
@@ -135,7 +137,7 @@ class BulkMasterTests(ConnectorTests):
         self.assertEqual([len(w) for w in tally.writes], [25, 25])
         self.assertEqual(sorted({r["status"] for r in rows}), ["Created", "Existing"])
         self.assertEqual(sum(r["status"] == "Created" for r in rows), 50)
-        self.assertEqual(tally.reads, 2)   # one ledger read before, one after; none per master
+        self.assertEqual(tally.reads, 3)   # ledgers before, books date, ledgers after; none per master
         tally.writes.clear()
         self.assertEqual({r["status"] for r in self.ensure(tally)}, {"Existing"})
         self.assertEqual(tally.writes, [])
@@ -149,7 +151,7 @@ class BulkMasterTests(ConnectorTests):
 
     def test_connection_loss_while_creating_stops_immediately(self):
         tally = FakeTally()
-        tally.fail_after = 2   # one read, first chunk, then Tally stops answering
+        tally.fail_after = 3   # ledgers, books date, first chunk, then Tally stops answering
         rows = self.ensure(tally)
         self.assertEqual(len(tally.writes), 1)
         self.assertTrue(all(r["status"] == "Failed" for r in rows))
