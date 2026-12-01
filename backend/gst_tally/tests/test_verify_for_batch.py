@@ -39,3 +39,19 @@ class VerifyForBatchTests(SimpleTestCase):
     def test_company_name_must_match_when_selected(self):
         self.assertEqual(self.run_case(_agent(), sel="acme ltd ")[2], "")
         self.assertEqual(self.run_case(_agent(), sel="Other Co")[2], "WRONG_COMPANY_NAME")
+
+
+class VerifiedCompanyRestrictionTests(SimpleTestCase):
+    def check(self, restricted, lic_gstin):
+        lic = SimpleNamespace(licensed_tally_serial="S1", licensed_gstin=lic_gstin, company_restricted=restricted)
+        a = _agent(device=SimpleNamespace(license=lic, status="ACTIVE"))
+        with mock.patch.object(connector, "license_allowed", return_value=True), \
+             mock.patch.object(connector.LicensedDevice, "ACTIVE", "ACTIVE"):
+            return connector.verified(a)
+
+    def test_serial_based_licence_allows_other_company_gstin(self):
+        self.assertTrue(self.check(False, "29AAAAA0000A1Z5"))
+
+    def test_company_restricted_licence_rejects_other_gstin(self):
+        self.assertFalse(self.check(True, "29AAAAA0000A1Z5"))
+        self.assertTrue(self.check(True, "27ABCDE1234F1Z5"))
