@@ -551,9 +551,15 @@ class ConnectorPairView(PublicView):
     def post(self, request):
         fp = fingerprint(request)
         row = ConnectorEnrollment.objects.filter(enrollment_id=request.data.get("enrollment_id")).first() if re.fullmatch(r"[0-9a-fA-F-]{36}", str(request.data.get("enrollment_id", ""))) else None
-        if (not fp or not row or row.expires_at <= timezone.now() or row.consumed_at or getattr(row, "owner_id", None)
-                or row.proof_hash != digest(request.data.get("proof", "")) or (row.browser_device and row.browser_device != fp)):
+        if not fp or not row or row.expires_at <= timezone.now() or row.proof_hash != digest(request.data.get("proof", "")):
             return bad("Connector pairing is invalid or expired. Reopen the connector.", "pairing_invalid")
+        # Only a caller holding this Connector's proof (readable on its own PC) learns why.
+        if row.consumed_at:
+            return bad("This Connector is already paired with an account. Sign in to continue.", "connector_paired")
+        if row.owner_id:
+            return bad("This Connector is already being linked to a signed-in account. Sign in with the account registered for the "
+                       "Tally serial on this PC.", "connector_linked")
+        # No account yet: the proof holder's current browser is the one that shows the serial (storage cleared, other browser).
         row.browser_device = fp
         row.save(update_fields=["browser_device"])
         return Response({"paired": True})

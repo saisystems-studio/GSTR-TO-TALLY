@@ -160,6 +160,20 @@ class EnrollView(PublicConnectorView):
         return Response({'enrollment_id': str(row.enrollment_id)}, status=201)
 
 
+def serial_authorized(user, serial):
+    return nexus_authorized(user, serial) or any(
+        license_allowed(row) for row in ProductLicense.objects.filter(customer=user, licensed_tally_serial=serial)) if user and serial else False
+
+
+def may_take_over_pending(row, user):
+    """A pairing that was started but never completed (nothing was linked, no device exists) may be taken over only by an
+    account authorised for the very Tally serial this Connector reports now, and never from an account that also is."""
+    from nexus_auth.models import ConnectorDiscovery
+    found = ConnectorDiscovery.objects.filter(enrollment=row, tally_reachable=True, last_seen_at__gt=timezone.now() - timedelta(minutes=2)).first()
+    serial = found.serial if found else ''
+    return bool(serial and serial_authorized(user, serial) and (row.owner_id == user.pk or not serial_authorized(row.owner, serial)))
+
+
 class PairView(APIView):
     @transaction.atomic
     def post(self, request):
@@ -178,7 +192,10 @@ class PairView(APIView):
             # Idempotent retry by the SAME signed-in user on the SAME browser; anyone else is refused.
             if row.owner_id == request.user.pk and row.browser_device == fp:
                 return Response({'paired': True})
-            raise ValidationError('This Connector is already being paired by another account or browser.')
+            if not may_take_over_pending(row, request.user):
+                raise ValidationError({'code': 'pairing_owned_elsewhere',
+                                       'detail': 'This Connector is already being paired by another account or browser. Sign in with the account '
+                                                 'registered for the Tally serial on this PC, keep TallyPrime open, then click Pair Connector.'})
         links = request.user.nexus_links.all()
         if links.exists() and not any(nexus_authorized(request.user, link.nexus_user_id) for link in links.filter(revoked_reason='')):
             raise ValidationError('Your Nexus license is not authorised on this device. Sign in again.')
