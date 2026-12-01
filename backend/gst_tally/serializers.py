@@ -29,6 +29,14 @@ class GSTImportBatchSerializer(serializers.ModelSerializer):
         return get_tally_mapping(obj.gst_return_type).as_dict()
 
     def get_upload_status_message(self, obj):
+        unsupported = (obj.company_details or {}).get("_unsupported_sections") if isinstance(obj.company_details, dict) else None
+        if unsupported:
+            names = {"cdn": "credit/debit notes", "cdnr": "credit/debit notes", "cdna": "amended credit/debit notes", "cdnra": "amended credit/debit notes",
+                     "b2ba": "amended invoices", "isd": "ISD credits", "isda": "amended ISD credits", "impg": "imports of goods",
+                     "impgsez": "SEZ imports", "tds": "TDS credits", "tdsa": "amended TDS credits", "tcs": "TCS credits"}
+            detail = ", ".join(f"{count} {names.get(key, key)}" for key, count in unsupported.items())
+            return (f"{obj.total_rows} invoice records were loaded. Not loaded (not supported by this importer): {detail}. "
+                    "Import those in Tally separately.")
         if obj.total_rows and obj.duplicate_rows == obj.total_rows and not obj.imported_rows:
             return f"All {obj.total_rows} records are already imported for this company."
         if not obj.duplicate_rows:

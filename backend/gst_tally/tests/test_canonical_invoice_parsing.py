@@ -317,3 +317,22 @@ class SourceColumnMappingFailedTests(TestCase):
         rows, _ = ci.parse_csv(stream("small.csv", text.encode()), "GSTR2A")
         self.assertEqual(len(rows), 1)
         self.assertEqual(rows[0]["invoice_no"], "")
+
+
+class UnsupportedJsonSectionsAreReportedTests(TestCase):
+    def test_credit_notes_in_a_mixed_gstr2a_are_counted_not_silently_dropped(self):
+        import json as _json
+        from io import BytesIO as _B
+        from gst_tally.services.import_service import import_file
+        from gst_tally.serializers import GSTImportBatchSerializer
+        item = {"num": 1, "itm_det": {"rt": 18, "txval": 1000, "iamt": 180, "csamt": 0}}
+        payload = {"gstin": "33AFHPM6103Q1Z8", "fp": "042025",
+                   "b2b": [{"ctin": "29BBBBB1111B1Z6", "inv": [{"inum": "A1", "idt": "05-04-2025", "val": 1180, "itms": [item]}]}],
+                   "cdn": [{"ctin": "29BBBBB1111B1Z6", "nt": [{"nt_num": "C1", "nt_dt": "06-04-2025", "val": 118, "itms": [item]},
+                                                              {"nt_num": "C2", "nt_dt": "07-04-2025", "val": 118, "itms": [item]}]}]}
+        stream = _B(_json.dumps(payload).encode()); stream.name = "gstr2a.json"
+        batch = import_file(stream, "GSTR2A", "")
+        self.assertEqual(batch.total_rows, 1)                                  # the invoice still loads
+        message = GSTImportBatchSerializer(batch).data["upload_status_message"]
+        self.assertIn("2 credit/debit notes", message)                          # and the unloaded notes are named, with their count
+        self.assertIn("1 invoice records were loaded", message)

@@ -238,7 +238,8 @@ def import_file(file_obj, return_type, return_period, user=None, selected_tally_
         product_license=product_license,
         company_gstin=company_gstin, company_scope_id=company_scope_id,
         company_gstin_candidates=metadata.get("company_gstin_candidates", []),
-        company_details=company_source,
+        company_details={**company_source, **({'_unsupported_sections': metadata['unsupported_sections']} if metadata.get('unsupported_sections') else {})}
+        if isinstance(company_source, dict) else company_source,
         company_resolution_status=metadata.get("company_resolution_status", ""),
         company_resolution_error=metadata.get("company_resolution_error", ""),
         tax_period=period, file_hash=file_hash, file_size=file_size, source_fingerprint=fingerprint,

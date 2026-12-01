@@ -26,6 +26,20 @@ def tally_status(company_name=COMPANY, gstin=GSTIN):
             "can_import": True, "message": "Tally company and GST registration detected."}
 
 
+def _masters_verified(masters, target_name, client):
+    """These tests are about company/GSTIN resolution, not master creation: stand in for a Tally where every master was created and
+    re-read successfully (never the real Tally that may be running on the developer's machine)."""
+    return [{**m, "ledger_name": m["name"], "status": "Existing", "message": "verified"} for m in masters], []
+
+
+def _one_master_failed(masters, target_name, client):
+    rows = [{**m, "ledger_name": m["name"], "status": "Existing", "message": "verified"} for m in masters]
+    if rows:
+        rows[0].update(status="Failed", message="Tally rejected the ledger")
+    return rows, []
+
+
+@patch("gst_tally.tally.service._ensure_master_rows", new=_masters_verified)
 class MasterStatusCompanyGstinResolutionTests(TestCase):
     def _seed_invoice(self, batch):
         GSTInvoice.objects.create(
@@ -114,3 +128,17 @@ class MasterStatusCompanyGstinResolutionTests(TestCase):
 
         self.assertTrue(result["company_verified"])
         self.assertEqual(result["verification_code"], "MATCHED")
+
+
+class MasterCreationGatesGenerateVouchersTests(MasterStatusCompanyGstinResolutionTests):
+    def test_a_failed_master_blocks_ready_with_the_exact_reason(self):
+        batch = GSTImportBatch.objects.create(
+            file_name="gstr2b.xlsx", file_type="EXCEL", gst_return_type="GSTR2B",
+            company_gstin="", company_details={"selected_tally_company": COMPANY})
+        CompanyDetails.objects.create(company_name=COMPANY.upper(), gstin=GSTIN, company_verified=True, tally_connected=True)
+        self._seed_invoice(batch)
+        with patch("gst_tally.tally.service._ensure_master_rows", new=_one_master_failed),                 patch("gst_tally.tally.service.odbc_company_status", return_value=tally_status()):
+            result = prepare_master_results(batch)
+        self.assertFalse(result["ready"])
+        self.assertIn("could not be created or verified", result["message"])
+        self.assertIn("Tally rejected the ledger", result["message"])

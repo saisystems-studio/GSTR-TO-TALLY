@@ -1888,7 +1888,7 @@ function canImportToTally({ voucherResult, masterResult, licenseResult }) {
 // status here is read from real props (voucherResult/connectionResult/
 // companyResult/masterResult/licenseResult/result); none of the underlying
 // eligibility, master, connection, or import logic is touched.
-function Step6ImportScreen({ batch, result, jobStatus, pauseAction, voucherResult, loading, stalledMessage, onImport, onPause, onResume, onViewError, onBackToVouchers, onFinish }) {
+export function Step6ImportScreen({ batch, result, jobStatus, pauseAction, voucherResult, loading, stalledMessage, onImport, onPause, onResume, onViewError, onBackToVouchers, onFinish }) {
   const [detailStatus, setDetailStatus] = useState('')
   // A completed run with rejected vouchers should immediately expose the
   // inline explanation table, matching the normal operator workflow. Users
@@ -1916,7 +1916,9 @@ function Step6ImportScreen({ batch, result, jobStatus, pauseAction, voucherResul
     </section>
   }
   const summary = result?.summary || voucherResult?.summary || {}
-  const total = Number(summary.total ?? result?.total_parsed_invoices ?? jobStatus?.total ?? 0)
+  // A failed/interrupted run has a summary with no `total`: fall back to the previewed voucher total (never 0, which printed
+  // "No Valid Invoice Records" for a 619-record batch).
+  const total = Number(summary.total ?? result?.total_parsed_invoices ?? jobStatus?.total ?? voucherResult?.summary?.total ?? 0)
   const imported = Number(result?.summary?.imported ?? jobStatus?.imported ?? 0)
   const alreadyImported = Number(result?.summary?.already_imported ?? jobStatus?.already_imported ?? 0)
   // These are all terminal, non-imported outcomes. Keep them together so
@@ -1934,10 +1936,13 @@ function Step6ImportScreen({ batch, result, jobStatus, pauseAction, voucherResul
   const percent = total ? Math.min(100, (processed / total) * 100) : 0
   const completedWithErrors = Boolean(result && (notImported > 0 || pending > 0))
   // Nothing was confirmed, rejected or pending: this is never a success. (total = 0 included; percent above is already 0-safe.)
-  const noRecords = total === 0 || Boolean(result && imported + alreadyImported + notImported + pending === 0)
+  // A job that FAILED / was INTERRUPTED before producing counts (e.g. Connector relay timeout) has no summary: that is a failed run, never
+  // "No Valid Invoice Records". Only a finished run that really found nothing to import (or an empty source) says so.
+  const failedRun = Boolean(result && (result.import_status === 'Import Failed' || result.__interrupted))
+  const noRecords = total === 0 || Boolean(result && !failedRun && imported + alreadyImported + notImported + pending === 0)
   // Never "Completed" while eligible vouchers were left unprocessed (unless the run was explicitly aborted, with its reason shown).
   const unprocessed = Boolean(result && remaining > 0 && !result.aborted)
-  const title = noRecords ? 'No Valid Invoice Records' : result ? (unprocessed ? `Import Incomplete — ${remaining} voucher${remaining === 1 ? '' : 's'} not processed` : result.aborted ? `Import Aborted${result.abort_reason ? ': ' + result.abort_reason : ''}` : completedWithErrors ? 'Import Completed with Errors' : 'Import Completed Successfully')
+  const title = noRecords ? 'No Valid Invoice Records' : failedRun ? (result.__interrupted ? 'Import Interrupted' : 'Import Did Not Complete') : result ? (unprocessed ? `Import Incomplete — ${remaining} voucher${remaining === 1 ? '' : 's'} not processed` : result.aborted ? `Import Aborted${result.abort_reason ? ': ' + result.abort_reason : ''}` : completedWithErrors ? 'Import Completed with Errors' : 'Import Completed Successfully')
     : stalledMessage ? 'Import Stalled'
     : jobStatus?.status === 'PAUSED' ? 'Import Paused'
     : !jobStatus ? (loading ? 'Starting Import…' : 'Import Not Started') : 'Importing to Tally'
@@ -1959,7 +1964,7 @@ function Step6ImportScreen({ batch, result, jobStatus, pauseAction, voucherResul
   })
   // Retry is offered whenever anything is left to do (unprocessed OR retryable failures), even when the run produced no result rows
   // for the unprocessed vouchers; it continues the same batch and is checked against Tally first, so nothing is duplicated.
-  const canRetry = Boolean(result) && !noRecords && (remaining > 0 || retryableNotImported || failed > 0)
+  const canRetry = Boolean(result) && !noRecords && (failedRun || remaining > 0 || retryableNotImported || failed > 0)
   const busyNow = active || loading
   const detailRows = detailStatus === 'all' ? rows
     : detailStatus === 'imported'
@@ -2009,7 +2014,8 @@ function Step6ImportScreen({ batch, result, jobStatus, pauseAction, voucherResul
             <p style={{ margin: '0 0 8px' }}>{stalledMessage}</p>
             <button type="button" className="step6-secondary" onClick={onImport}>Retry import</button>
           </div>}
-          {result && !noRecords && <p>{unprocessed ? 'Some vouchers were not sent to Tally. Click Retry to process the remaining vouchers; vouchers already in Tally are never duplicated.' : completedWithErrors ? 'Some vouchers require attention.' : 'All vouchers were acknowledged by Tally.'}</p>}
+          {failedRun && <p role="alert">{result.__interrupted ? 'The import was interrupted. Vouchers already confirmed in Tally are kept; click Retry Import to continue from where it stopped (nothing is duplicated).' : `${result.message || 'The import stopped before completing.'}${result.error_code ? ` (${result.error_code})` : ''} Click Retry Import to continue; vouchers already in Tally are not duplicated.`}</p>}
+          {result && !noRecords && !failedRun && <p>{unprocessed ? 'Some vouchers were not sent to Tally. Click Retry to process the remaining vouchers; vouchers already in Tally are never duplicated.' : completedWithErrors ? 'Some vouchers require attention.' : 'All vouchers were acknowledged by Tally.'}</p>}
           <ImportTransfer3D headline="" subline="" status={result ? (completedWithErrors || unprocessed || noRecords ? 'PARTIAL' : 'COMPLETED') : 'ACTIVE'} />
           <div className="step6-progress-copy"><strong>{fmtNum(processed)} of {fmtNum(total)} processed</strong><strong>{percent.toFixed(0)}%</strong></div>
           <div className="step6-progress-bar"><span style={{ width: `${percent}%` }} /></div>

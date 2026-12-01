@@ -421,6 +421,22 @@ def _flatten_leaf(value, output):
     return output
 
 
+UNSUPPORTED_SECTIONS = ('cdn', 'cdnr', 'cdna', 'cdnra', 'b2ba', 'isd', 'isda', 'impg', 'impgsez', 'tds', 'tdsa', 'tcs')
+
+
+def load_json_upload_cached(file_obj):
+    """Re-read the already-validated upload (read_json consumed the stream)."""
+    try:
+        file_obj.seek(0)
+    except Exception:
+        return {}
+    try:
+        payload = load_json_upload(file_obj)
+    except Exception:
+        return {}
+    return payload if isinstance(payload, dict) else {}
+
+
 def read_json(file_obj):
     payload = load_json_upload(file_obj)
     if not isinstance(payload, dict):
@@ -526,6 +542,18 @@ def parse_json(file_obj, return_type):
     log_source_parties(parties)
     result = _wrap(rows, return_type, header_diag, parties, company_candidates, company_source, "JSON")
     result[1]["return_period"] = filing_period
+    # Portal sections this importer does not turn into vouchers (credit/debit notes, amendments, ISD, imports...). They used to vanish
+    # silently; the counts are kept so the upload can say exactly what was not loaded.
+    payload = load_json_upload_cached(file_obj)
+    inner = payload.get("data") if isinstance(payload.get("data"), dict) else payload
+    docdata = inner.get("docdata") if isinstance(inner.get("docdata"), dict) else {}
+    unsupported = {}
+    for key in UNSUPPORTED_SECTIONS:
+        block = payload.get(key) or inner.get(key) or docdata.get(key)
+        if isinstance(block, list) and block:
+            unsupported[key] = sum(len(entry.get("inv") or entry.get("nt") or [entry]) if isinstance(entry, dict) else 1 for entry in block)
+    if unsupported:
+        result[1]["unsupported_sections"] = unsupported
     return result
 
 
