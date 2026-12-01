@@ -210,6 +210,10 @@ class ClaimEnrollmentView(PublicConnectorView):
         license = ProductLicense.objects.select_for_update().filter(customer=row.owner,
             licensed_tally_serial=claim_serial, licensed_gstin=claim_gstin).first()
         if not license:
+            # Serial-based licence: reuse the owner's authorised, unrestricted licence for any company on this serial.
+            license = ProductLicense.objects.select_for_update().filter(customer=row.owner,
+                licensed_tally_serial=claim_serial, company_restricted=False).exclude(status=ProductLicense.REVOKED).order_by('created_at').first() if claim_serial else None
+        if not license:
             license = self.nexus_mirror(row.owner, claim_serial, claim_gstin)
         if not license or not license_allowed(license):
             # Say exactly why (never a secret): stable reason_code + human message; the Connector keeps polling.
@@ -268,10 +272,10 @@ class ClaimEnrollmentView(PublicConnectorView):
         return license
 
     @staticmethod
-    def credentials(agent):
+    def credentials(agent, company_gstin=None):
         return {'agent_id': agent.pk, 'user_id': agent.device.license.customer_id,
                 'device_id': agent.device_id, 'installation_id': str(agent.installation_id),
-                'company_gstin': agent.device.license.licensed_gstin,
+                'company_gstin': company_gstin or agent.device.license.licensed_gstin,
                 'tally_serial': agent.device.license.licensed_tally_serial}
 
 
@@ -343,9 +347,18 @@ class NextJobView(PublicConnectorView):
                 expires_at__gt=timezone.now()).order_by('created_at').first()
         if not job:
             return Response(status=204)
-        if (job.batch.uploaded_by_id != agent.device.license.customer_id or
-                job.batch.company_gstin != agent.device.license.licensed_gstin or
-                job.batch.product_license_id != agent.device.license_id):
+        lic = agent.device.license
+        batch = job.batch
+        if lic.company_restricted:
+            scope_ok = (batch.company_gstin == lic.licensed_gstin and batch.product_license_id == agent.device.license_id)
+        else:
+            # Serial-based: any company of this owner on this serial. The job is bound to ITS batch GSTIN, which must be
+            # the company currently open in Tally; a batch licence, when set, must be on the same serial.
+            blic = batch.product_license
+            batch_gstin = str(batch.company_gstin or '').strip().upper()
+            scope_ok = bool(batch_gstin and batch_gstin == str(agent.detected_company_gstin or '').strip().upper()
+                            and (blic is None or blic.licensed_tally_serial == lic.licensed_tally_serial))
+        if batch.uploaded_by_id != lic.customer_id or not scope_ok:
             job.status, job.error_message = LocalTallyJob.FAILED, 'Job scope mismatch.'
             job.save(update_fields=['status', 'error_message'])
             return Response({'detail': 'Job scope mismatch.'}, status=403)
@@ -353,7 +366,7 @@ class NextJobView(PublicConnectorView):
         job.claimed_at = job.claimed_at or timezone.now()
         job.save(update_fields=['status', 'claimed_at'])
         return Response({'job_id': str(job.job_id), 'idempotency_key': job.idempotency_key,
-            'expires_at': job.expires_at.isoformat(), 'scope': ClaimEnrollmentView.credentials(agent),
+            'expires_at': job.expires_at.isoformat(), 'scope': ClaimEnrollmentView.credentials(agent, job.batch.company_gstin if not lic.company_restricted else None),
             'payload': job.payload})
 
 

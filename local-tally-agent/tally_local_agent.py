@@ -425,8 +425,12 @@ def public_license(details):
 
 
 def validate_job(job, scope, identity):
-    if job.get('scope') != scope:
-        raise ValueError('Job belongs to another installation, user, device or company.')
+    job_scope = job.get('scope') or {}
+    # The licence/device/installation scope must match exactly; the company GSTIN is per job (serial-based licences cover
+    # several companies) and is validated below against the company actually open in Tally.
+    if {k: v for k, v in job_scope.items() if k != 'company_gstin'} != {k: v for k, v in scope.items() if k != 'company_gstin'}:
+        raise ValueError('Job belongs to another installation, user or device.')
+    scope = {**scope, 'company_gstin': job_scope.get('company_gstin') or scope.get('company_gstin')}
     uuid.UUID(job['job_id'])
     expires = datetime.fromisoformat(job['expires_at'])
     if expires.tzinfo is None or expires <= datetime.now(timezone.utc):
@@ -530,7 +534,8 @@ def run(origin):
                         result = journal.previous(job['job_id'])
                         if result is None:
                             journal.begin(job['job_id'])
-                            identity = read_tally_identity(scope['company_gstin'])
+                            job_gstin = ((job.get('scope') or {}).get('company_gstin') or scope['company_gstin'])
+                            identity = read_tally_identity(job_gstin)
                             result = execute_job(job, scope, identity)
                             journal.finish(job['job_id'], result)
                         api(origin, API_PREFIX+f"jobs/{job['job_id']}/result/", result, token)

@@ -182,7 +182,7 @@ class ClaimLifecycleTests(PairRetryTests):
     def test_wrong_serial_or_gstin_never_claims(self):
         self.pair(self.user)
         ProductLicense.objects.create(customer=self.user, activation_key_hash='c'*64, licensed_gstin='33AFHPM6103Q1Z8',
-            licensed_tally_serial='735149529', status='ACTIVE', allowed_devices=1,
+            licensed_tally_serial='735149529', status='ACTIVE', allowed_devices=1, company_restricted=True,
             expiry_date=timezone.localdate()+timedelta(days=30))
         self.assertEqual(self.claim(serial='111111111').status_code, 202)
         self.assertEqual(self.claim(gstin='27AAPFU0939F1ZV').status_code, 202)
@@ -273,3 +273,51 @@ class TallyStateReasonTests(ClaimLifecycleTests):
         self.assertEqual(self.claim_state(tally_reachable=False).json()['reason_code'], 'TALLY_UNREACHABLE')
         self.assertEqual(self.claim_state(tally_reachable=True, companies_open=0).json()['reason_code'], 'NO_COMPANY_OPEN')
         self.assertEqual(self.claim_state(tally_reachable=True, companies_open=1, tally_serial='412345678').json()['reason_code'], 'COMPANY_GSTIN_NOT_DETECTED')
+
+
+@override_settings(TALLY_LOCAL_AGENT_REQUIRED=True)
+class MultiCompanyRelayTests(ConnectorTests):
+    """Serial-based (unrestricted) licence: one licence+device serves several companies; each job is bound to ITS batch GSTIN."""
+    OTHER = '27AAPFU0939F1ZV'
+
+    def other_batch(self, **kw):
+        return GSTImportBatch.objects.create(uploaded_by=self.user, file_name='b.json', file_type='JSON',
+                                             company_gstin=kw.get('gstin', self.OTHER), product_license=kw.get('lic'))
+
+    def job_for(self, batch):
+        return LocalTallyJob.objects.create(agent=self.agent, batch=batch, idempotency_key=uuid.uuid4().hex * 2,
+                                            expires_at=timezone.now() + timedelta(minutes=5), payload={})
+
+    def test_second_company_job_is_served_with_its_own_gstin_scope(self):
+        self.heartbeat(company_gstin=self.OTHER)
+        job = self.job_for(self.other_batch())
+        r = self.robot.post('/api/gst-tally/local-agent/next-job/')
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertEqual(r.json()['scope']['company_gstin'], self.OTHER)
+        self.assertEqual(r.json()['scope']['tally_serial'], '123456')
+        done = self.robot.post(f'/api/gst-tally/local-agent/jobs/{job.job_id}/result/', {'success': True, 'response': '<R/>'}, format='json')
+        self.assertNotEqual(done.status_code, 403)
+
+    def test_job_for_company_not_open_in_tally_is_rejected(self):
+        self.heartbeat(company_gstin=self.license.licensed_gstin)
+        self.job_for(self.other_batch())
+        self.assertEqual(self.robot.post('/api/gst-tally/local-agent/next-job/').status_code, 403)
+
+    def test_other_owner_batch_is_rejected(self):
+        self.heartbeat(company_gstin=self.OTHER)
+        b = self.other_batch(); b.uploaded_by = self.other; b.save()
+        self.job_for(b)
+        self.assertEqual(self.robot.post('/api/gst-tally/local-agent/next-job/').status_code, 403)
+
+    def test_restricted_licence_rejects_other_company_job(self):
+        ProductLicense.objects.filter(pk=self.license.pk).update(company_restricted=True)
+        self.heartbeat(company_gstin=self.OTHER)
+        self.job_for(self.other_batch())
+        self.assertIn(self.robot.post('/api/gst-tally/local-agent/next-job/').status_code, (403, 409))
+
+    def test_batch_licence_on_different_serial_is_rejected(self):
+        foreign = ProductLicense.objects.create(customer=self.user, activation_key_hash='f'*64, licensed_gstin=self.OTHER,
+            licensed_tally_serial='999999', status='ACTIVE', expiry_date=timezone.localdate()+timedelta(days=30))
+        self.heartbeat(company_gstin=self.OTHER)
+        self.job_for(self.other_batch(lic=foreign))
+        self.assertEqual(self.robot.post('/api/gst-tally/local-agent/next-job/').status_code, 403)
