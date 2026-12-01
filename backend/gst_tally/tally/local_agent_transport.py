@@ -48,6 +48,13 @@ class LocalAgentTallyClient:
             key = hashlib.sha256((str(self.batch.pk) + chr(10) + body).encode()).hexdigest()
             wait = float(getattr(settings, "TALLY_AGENT_RESULT_TIMEOUT", 90))
             expires = timezone.now() + timedelta(minutes=15)
+        from django.core.cache import cache
+        breaker = f"agent-tally-unresponsive:{self.agent.id}"
+        # Circuit breaker: after repeated read timeouts the Connector's Tally is wedged. Further reads/writes would only pile up
+        # behind it (and a queued write could execute much later), so refuse them immediately until a read succeeds again.
+        if (cache.get(breaker) or 0) >= 2:
+            raise TallyConnectionError("TALLY_AGENT_UNRESPONSIVE", "Tally is not answering the Connector (repeated read timeouts). Nothing was sent. "
+                                       "Close any open Tally dialog or restart TallyPrime, then retry.")
         job, _ = LocalTallyJob.objects.get_or_create(
             idempotency_key=key,
             defaults={"agent": self.agent, "batch": self.batch, "payload": {"operation": operation_name, "body": body, "headers": headers},
@@ -68,6 +75,7 @@ class LocalAgentTallyClient:
             if job.status == LocalTallyJob.SUCCESS:
                 raw = str((job.acknowledgement or {}).get("raw_response", ""))
                 if raw:
+                    cache.delete(breaker)
                     self.last_http_status = 200
                     return raw.encode("utf-8")
                 raise TallyConnectionError("TALLY_AGENT_INVALID_ACK", "Agent returned no Tally response.")
@@ -78,6 +86,7 @@ class LocalAgentTallyClient:
             # Safe to drop: a read changes nothing. Expire it so the Connector never picks it up late or blocks behind it.
             LocalTallyJob.objects.filter(pk=job.pk, status__in=(LocalTallyJob.QUEUED, LocalTallyJob.CLAIMED, LocalTallyJob.SENDING)).update(
                 status=LocalTallyJob.EXPIRED, error_message="Read request timed out waiting for the Connector.")
+            cache.set(breaker, (cache.get(breaker) or 0) + 1, 90)
             raise TallyConnectionError("TALLY_AGENT_READ_TIMEOUT", f"The Connector did not answer a read request within {int(wait)} seconds. Nothing was changed in Tally. Check that the Connector and TallyPrime are running, then retry.")
         raise TallyConnectionError("TALLY_AGENT_RESULT_UNKNOWN", "Tally acknowledgement is pending; reconciliation is required before retrying. The write was NOT retried; check Tally before sending again.")
 
