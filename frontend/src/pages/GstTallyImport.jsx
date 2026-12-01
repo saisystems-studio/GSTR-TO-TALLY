@@ -676,6 +676,7 @@ export default function GstTallyImport({ user, onLogout, subscription }) {
         setImportResult({ __licenseBlocked: true, license_block: error })
         return
       }
+      if (error.connection) setConnectionResult(error.connection)
       setImportResult({ __preImportFailed: true, message: error.message || 'Unable to import to Tally.' })
       notify(error.message || 'Unable to import to Tally.', 'error')
     }

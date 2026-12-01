@@ -1036,16 +1036,20 @@ class TallyImportView(APIView):
             )
         request_id = request.headers.get("X-Request-ID", "") or str(request.data.get("request_id", ""))
         fingerprint = request.headers.get("X-Device-Fingerprint", "") or request.headers.get("X-Device-ID", "")
-        from .connector import find_agent
-        agent = find_agent(request.user, fingerprint)
-        if agent and (agent.device.license_id != batch.product_license_id or
-                      not agent.tally_reachable or agent.detected_company_gstin != batch.company_gstin):
-            agent = None
-        from django.utils import timezone as _tz
-        if agent and not (agent.last_seen_at and (_tz.now() - agent.last_seen_at).total_seconds() <= 90):
-            agent = None
+        from .connector import verify_for_batch
+        agent, conn_snapshot, reason = verify_for_batch(request.user, fingerprint, batch)
         if getattr(settings, "TALLY_LOCAL_AGENT_REQUIRED", False) and not agent:
-            return Response({"code": "TALLY_AGENT_OFFLINE", "message": "Tally connector is offline, Tally is not running, or the wrong company is open. No vouchers were sent."}, status=409)
+            messages = {
+                "CONNECTOR_NOT_FOUND": "Connector is not paired with this browser.",
+                "CONNECTOR_OFFLINE": "Connector is offline.",
+                "TALLY_NOT_RUNNING": "Tally is not running or not reachable.",
+                "COMPANY_VERIFICATION_REQUIRED": "Tally company verification is required.",
+                "WRONG_COMPANY_OPEN": "The open Tally company's GSTIN does not match the selected company.",
+                "WRONG_COMPANY_NAME": "The open Tally company name does not match the selected company.",
+            }
+            return Response({"code": "TALLY_AGENT_OFFLINE", "reason": reason,
+                             "message": f"{messages.get(reason, 'Tally connection failed.')} No vouchers were sent.",
+                             "connection": conn_snapshot}, status=409)
         job, outcome = start_import_job(batch, request_id=request_id, local_agent=agent)
         # serialize_job() always carries the job row's OWN status (RUNNING,
         # PENDING, ...) under the same "status" key -- it must be spread
