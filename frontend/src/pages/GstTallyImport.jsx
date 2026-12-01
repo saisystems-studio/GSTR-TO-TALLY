@@ -626,13 +626,6 @@ export default function GstTallyImport({ user, onLogout, subscription }) {
     setResultPopupOpen(false)
     setBusy('tally-import')
     try {
-      // Fresh authoritative Connector check right before writing; also
-      // refreshes the status shown on screen so it never goes stale.
-      const fresh = await getTallyConnection().catch(() => null)
-      if (fresh) setConnectionResult(fresh)
-      if (!fresh || !isTallyConnectionReady(fresh)) {
-        throw new Error(`${fresh?.message || 'Tally connection could not be verified.'} No vouchers were sent. Retry once the Connector shows Ready to Import.`)
-      }
       let response
       const controller = new AbortController()
       const startTimer = window.setTimeout(() => controller.abort(), START_REQUEST_TIMEOUT_MS)
@@ -683,6 +676,7 @@ export default function GstTallyImport({ user, onLogout, subscription }) {
         setImportResult({ __licenseBlocked: true, license_block: error })
         return
       }
+      if (error.connection) setConnectionResult(error.connection)
       setImportResult({ __preImportFailed: true, message: error.message || 'Unable to import to Tally.' })
       notify(error.message || 'Unable to import to Tally.', 'error')
     }

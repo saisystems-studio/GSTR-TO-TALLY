@@ -10,17 +10,17 @@ from gst_tally import connector
 
 def _agent(**kw):
     base = dict(last_seen_at=timezone.now(), tally_reachable=True, detected_company_gstin="27ABCDE1234F1Z5",
-                detected_serial="S1", refresh_from_db=lambda: None)
+                detected_serial="S1", detected_company_name="Acme Ltd", refresh_from_db=lambda: None)
     base.update(kw)
     return SimpleNamespace(**base)
 
 
 class VerifyForBatchTests(SimpleTestCase):
-    def run_case(self, agent, ready=True, batch_gstin="27ABCDE1234F1Z5"):
+    def run_case(self, agent, ready=True, batch_gstin="27ABCDE1234F1Z5", sel=""):
         with mock.patch.object(connector, "find_agent", return_value=agent), \
              mock.patch.object(connector, "verified", return_value=ready), \
              mock.patch.object(connector, "snapshot", return_value={}):
-            return connector.verify_for_batch(object(), "fp", SimpleNamespace(company_gstin=batch_gstin))
+            return connector.verify_for_batch(object(), "fp", SimpleNamespace(company_gstin=batch_gstin, company_details={"selected_tally_company": sel}))
 
     def test_ready(self):
         a = _agent()
@@ -35,3 +35,7 @@ class VerifyForBatchTests(SimpleTestCase):
 
     def test_gstin_compare_is_normalised(self):
         self.assertEqual(self.run_case(_agent(detected_company_gstin=" 27abcde1234f1z5 "))[2], "")
+
+    def test_company_name_must_match_when_selected(self):
+        self.assertEqual(self.run_case(_agent(), sel="acme ltd ")[2], "")
+        self.assertEqual(self.run_case(_agent(), sel="Other Co")[2], "WRONG_COMPANY_NAME")
