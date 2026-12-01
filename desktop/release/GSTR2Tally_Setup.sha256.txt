@@ -1,1 +1,1 @@
-e9b596ad7fab0527a7cd66ed9fafc70111b7da867f26695c4edd51edbff754b8  GSTR2Tally_Setup.exe
+19804093b91cdbe1d6809d00f46a8f3fca99d95c50e3a6e41e195d6d7781026d  GSTR2Tally_Setup.exe

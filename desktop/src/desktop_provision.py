@@ -199,7 +199,7 @@ def install_sql(prereq, work):
         admins = win32security.LookupAccountSid(None, win32security.ConvertStringSidToSid("S-1-5-32-544"))
         code, _ = run([str(setup), "/Q", "/IACCEPTSQLSERVERLICENSETERMS", "/ACTION=Install", "/FEATURES=SQLENGINE",
                        f"/INSTANCENAME={common.DEDICATED_INSTANCE}", f"/SQLSYSADMINACCOUNTS={admins[1]}\\{admins[0]}", "/SQLSVCSTARTUPTYPE=Automatic",
-                       "/TCPENABLED=0", "/NPENABLED=0", "/UPDATEENABLED=0", "/SUPPRESSPRIVACYSTATEMENTNOTICE"])
+                       "/TCPENABLED=0", "/UPDATEENABLED=0", "/SQMREPORTING=0", "/ERRORREPORTING=0"])
     finally:
         shutil.rmtree(media, ignore_errors=True)
     if code in REBOOT_CODES:
@@ -430,16 +430,11 @@ def provision(prereq, data_dir, work):
 
 def deprovision():
     """Uninstall: removes only the service. Database, data folder and SQL Server stay."""
-    import pywintypes
-    import win32service
     stop_own_service()
-    try:
-        scm = win32service.OpenSCManager(None, None, win32service.SC_MANAGER_CONNECT)
-        handle = win32service.OpenService(scm, common.SERVICE_NAME, win32service.DELETE)
-        win32service.DeleteService(handle)
-    except pywintypes.error as exc:
-        if exc.winerror != 1060:
-            raise
+    if service_info(common.SERVICE_NAME)[0] is None:
+        return 0
+    code, _ = run(["sc.exe", "delete", common.SERVICE_NAME])
+    return 0 if code in (0, 1060, 1072) else 1   # 1072: already marked for deletion
 
 
 def main(prereq, result_file):

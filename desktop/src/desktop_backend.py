@@ -116,8 +116,7 @@ def main(argv=None):
         return desktop_provision.main(args.prereq, args.result)
     if args.command == "deprovision":
         import desktop_provision
-        desktop_provision.deprovision()
-        return 0
+        return desktop_provision.deprovision()
     data_dir = Path(args.data_dir) if args.data_dir else common.default_data_dir()
     file_log(data_dir)
     if args.command == "serve":
