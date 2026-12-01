@@ -33,7 +33,7 @@ CONFIG_PATH = APP_DIR / 'credentials.dat'
 TALLY_URL = 'http://127.0.0.1:9000'
 API_PREFIX = '/api/gst-tally/local-agent/'
 HEALTH_PORT = 47831
-CONNECTOR_VERSION = '1.2.1'
+CONNECTOR_VERSION = '1.2.3'
 PROTOCOL_VERSION = 2   # /health exposes version, protocol and server.origin from this level
 class HealthState(TypedDict):
     paired: bool
@@ -209,11 +209,21 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         raise ValueError('Redirects are not allowed for connector traffic.')
 
 
-def bounded_read(response):
-    raw = response.read(MAX_BYTES+1)
-    if len(raw) > MAX_BYTES:
-        raise ValueError('Tally response exceeds the supported size.')
-    return raw
+def bounded_read(response, deadline=None):
+    # Read in chunks against a wall-clock deadline: a per-socket-operation timeout alone never fires while Tally keeps
+    # trickling bytes, which could block the Connector indefinitely.
+    chunks, total = [], 0
+    while True:
+        if deadline is not None and time.monotonic() > deadline:
+            raise TimeoutError('Tally did not finish the response in time.')
+        chunk = response.read(65536)
+        if not chunk:
+            break
+        chunks.append(chunk)
+        total += len(chunk)
+        if total > MAX_BYTES:
+            raise ValueError('Tally response exceeds the supported size.')
+    return b''.join(chunks)
 
 
 def build_server_api_url(origin, path):
@@ -250,12 +260,13 @@ def api(origin, path, payload=None, token=''):
         return response.status, json.loads(bounded_read(response).decode() or '{}')
 
 
-def tally_post(body, headers=None):
+def tally_post(body, headers=None, timeout=30):
+    deadline = time.monotonic() + timeout
     request = urllib.request.Request(TALLY_URL, data=body,
         headers=headers or {'Content-Type': 'application/xml; charset=utf-8'}, method='POST')
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
-    with opener.open(request, timeout=30) as response:
-        return bounded_read(response)
+    with opener.open(request, timeout=min(timeout, 30)) as response:
+        return bounded_read(response, deadline)
 
 
 GSTIN_RE = re.compile(r'[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]')
@@ -461,7 +472,9 @@ def judge_tally_response(text, operation):
 def execute_job(job, scope, identity):
     try:
         body, headers = validate_job(job, scope, identity)
-        raw = tally_post(body, headers)
+        is_read = str((job.get('payload') or {}).get('operation') or '').startswith('read_')
+        # Reads must finish inside the backend's 25 s read window; writes (one bulk import) get a longer, still bounded, window.
+        raw = tally_post(body, headers, timeout=20 if is_read else 150)
         if not raw.strip():
             raise ValueError('Empty Tally response; outcome uncertain.')
         text = raw.decode('utf-8', 'replace')
@@ -470,8 +483,11 @@ def execute_job(job, scope, identity):
             accepted, error = judge_tally_response(text, (job.get('payload') or {}).get('operation'))
         return {'success': accepted, 'acknowledgement': {'raw_response': text},
                 **({} if accepted else {'error': error})}
-    except (OSError, ValueError, urllib.error.URLError, ET.ParseError):
-        return {'success': False, 'error': 'Tally request rejected or outcome uncertain; reconciliation required.'}
+    except (OSError, ValueError, urllib.error.URLError, ET.ParseError) as exc:
+        detail = f'{type(exc).__name__}: {str(exc)[:200]}'
+        if str((job.get('payload') or {}).get('operation') or '').startswith('read_'):
+            return {'success': False, 'error': f'Tally read failed ({detail}). Nothing was changed in Tally; safe to retry.'}
+        return {'success': False, 'error': f'Tally request rejected or outcome uncertain ({detail}); reconciliation required.'}
 
 
 def enroll(origin, config):
@@ -514,12 +530,39 @@ def enroll(origin, config):
         save_private(CONFIG_PATH, config)
 
 
+HB = {'lock': threading.Lock(), 'busy': False, 'identity': None, 'health': None, 'health_at': 0.0}
+
+
+def heartbeat_loop(origin, config):
+    """Independent of job execution: keeps the server's view of this Connector fresh even while a job is running or Tally is
+    slow. While a job is executing, Tally is not re-queried (it is single-threaded); the last real identity is re-sent."""
+    while True:
+        try:
+            token, scope = config.get('token'), config.get('scope')
+            if token and scope:
+                with HB['lock']:
+                    busy, identity = HB['busy'], HB['identity']
+                if not busy or identity is None:
+                    identity = read_tally_identity(scope['company_gstin'])
+                    if identity.get('tally_serial') and time.time() - LICENSE_META_CACHE.get('at', 0) > 60:
+                        LICENSE_META_CACHE.update(at=time.time(), meta=read_license_meta())
+                    with HB['lock']:
+                        HB['identity'] = identity
+                _, health = api(origin, API_PREFIX+'heartbeat/', {**identity, **(LICENSE_META_CACHE.get('meta') or {})}, token)
+                with HB['lock']:
+                    HB['health'], HB['health_at'] = health, time.monotonic()
+        except Exception as exc:
+            logging.warning('Heartbeat failed (%s: %s).', type(exc).__name__, str(exc)[:120])
+        time.sleep(3)
+
+
 def run(origin):
     config: dict[str, Any] = json.loads(unprotect(CONFIG_PATH.read_bytes())) if CONFIG_PATH.exists() else {'installation_id': str(uuid.uuid4())}
     save_private(CONFIG_PATH, config)
     journal = Journal(APP_DIR/'execution-journal.dat')
     failures = 0
     handled_job = False
+    hb_started = False
     while True:
         handled_job = False
         try:
@@ -533,22 +576,37 @@ def run(origin):
                 token, scope = config['token'], config['scope']
                 for job_id, row in list(journal.rows.items()):
                     if not row.get('acknowledged'):
-                        api(origin, API_PREFIX+f'jobs/{job_id}/result/', journal.previous(job_id), token)
+                        try:
+                            api(origin, API_PREFIX+f'jobs/{job_id}/result/', journal.previous(job_id), token)
+                        except urllib.error.HTTPError as refused:
+                            # The server definitively refuses this result (job expired / already finalised / unknown). Retrying it on
+                            # every poll would wedge the queue behind it; the backend reconciles writes by Tally read-back.
+                            if refused.code not in (403, 404, 409, 410):
+                                raise
+                            logging.warning('Server refused stale result for a finished job (HTTP %d); dropping it locally.', refused.code)
                         journal.acknowledged(job_id)
-                identity = read_tally_identity(scope['company_gstin'])
-                # Edition / License Administrator as read from TallyPrime (cached 60s), so registration after pairing carries them too.
-                if identity.get('tally_serial') and time.time() - LICENSE_META_CACHE.get('at', 0) > 60:
-                    LICENSE_META_CACHE.update(at=time.time(), meta=read_license_meta())
-                _, health = api(origin, API_PREFIX+'heartbeat/', {**identity, **(LICENSE_META_CACHE.get('meta') or {})}, token)
-                if health.get('verified'):
+                if not hb_started:
+                    threading.Thread(target=heartbeat_loop, args=(origin, config), daemon=True).start()
+                    hb_started = True
+                with HB['lock']:
+                    health = HB['health'] if time.monotonic() - HB['health_at'] < 30 else None
+                if health is None:
+                    time.sleep(1)   # no fresh heartbeat yet; the heartbeat thread is establishing it
+                elif health.get('verified'):
                     status, job = api(origin, API_PREFIX+'next-job/', token=token)
                     if status == 200 and job.get('job_id'):
                         result = journal.previous(job['job_id'])
                         if result is None:
                             journal.begin(job['job_id'])
-                            job_gstin = ((job.get('scope') or {}).get('company_gstin') or scope['company_gstin'])
-                            identity = read_tally_identity(job_gstin)
-                            result = execute_job(job, scope, identity)
+                            with HB['lock']:
+                                HB['busy'] = True
+                            try:
+                                job_gstin = ((job.get('scope') or {}).get('company_gstin') or scope['company_gstin'])
+                                identity = read_tally_identity(job_gstin)
+                                result = execute_job(job, scope, identity)
+                            finally:
+                                with HB['lock']:
+                                    HB['busy'] = False
                             journal.finish(job['job_id'], result)
                         api(origin, API_PREFIX+f"jobs/{job['job_id']}/result/", result, token)
                         journal.acknowledged(job['job_id'])
