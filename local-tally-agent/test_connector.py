@@ -87,6 +87,19 @@ class ConnectorSafetyTests(unittest.TestCase):
         with self.assertRaises(ValueError):                      # another device/user is never accepted
             agent.validate_job({**job, 'scope': {**job['scope'], 'user_id': 9}}, self.scope, identity)
 
+    def test_read_response_without_created_counts_is_accepted_write_is_not(self):
+        report = '<ENVELOPE><COMPANY NAME="Example"/><LEDGER NAME="A"/></ENVELOPE>'
+        self.assertTrue(agent.judge_tally_response(report, 'read_xml')[0])
+        self.assertTrue(agent.judge_tally_response('<RESPONSE><CREATED>0</CREATED></RESPONSE>', 'read_json')[0])
+        self.assertFalse(agent.judge_tally_response(report, 'import_xml')[0])
+        self.assertFalse(agent.judge_tally_response('<RESPONSE><CREATED>0</CREATED><ERRORS>0</ERRORS></RESPONSE>', 'import_xml')[0])
+        self.assertTrue(agent.judge_tally_response('<RESPONSE><CREATED>2</CREATED><ERRORS>0</ERRORS></RESPONSE>', 'import_xml')[0])
+
+    def test_genuine_read_errors_and_write_errors_are_preserved(self):
+        self.assertFalse(agent.judge_tally_response('<RESPONSE><LINEERROR>Company not found</LINEERROR></RESPONSE>', 'read_xml')[0])
+        self.assertFalse(agent.judge_tally_response('<RESPONSE><ERRORS>1</ERRORS></RESPONSE>', 'read_xml')[0])
+        self.assertFalse(agent.judge_tally_response('<RESPONSE><CREATED>1</CREATED><ERRORS>1</ERRORS></RESPONSE>', 'import_xml')[0])
+
     def test_rejects_arbitrary_tdl_and_company_creation(self):
         for dangerous in ('<TDL><TDLMESSAGE><FUNCTION NAME="Run"/></TDLMESSAGE></TDL>',
                           '<COMPANY NAME="Unrelated"/>', '<VOUCHER ACTION="Delete"/>'):
