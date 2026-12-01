@@ -2,6 +2,7 @@
 import hashlib
 import json
 import time
+import uuid
 from datetime import timedelta
 
 from django.conf import settings
@@ -11,7 +12,7 @@ from .client import TallyConnectionError
 from .json_response_parser import parse_json_response
 from .response_parser import parse_response
 from gst_tally.models import LocalTallyJob
-from .connector_protocol import operation
+from .connector_protocol import is_read_operation, operation
 
 
 class LocalAgentTallyClient:
@@ -30,19 +31,34 @@ class LocalAgentTallyClient:
         return self._relay(body, headers or {"Content-Type": "application/xml; charset=utf-8"})
 
     def _relay(self, body, headers):
-        key = hashlib.sha256((str(self.batch.pk) + "\n" + body).encode()).hexdigest()
         operation_name = operation(body, headers)
+        read = is_read_operation(operation_name)
+        from gst_tally.connector import online
+        self.agent.refresh_from_db(fields=["last_seen_at"])
+        if read:
+            # READ: a fresh job every call (a reused idempotency key returned stale results or a job stuck from an earlier call), a short
+            # expiry so an unanswered read can never sit in the queue and block newer work, and a short bounded wait.
+            if not online(self.agent):
+                raise TallyConnectionError("TALLY_AGENT_OFFLINE", "The Connector has not reported in the last 45 seconds. Start the Connector and TallyPrime, then retry. Nothing was sent to Tally.")
+            key = hashlib.sha256((str(self.batch.pk) + chr(10) + body + chr(10) + uuid.uuid4().hex).encode()).hexdigest()
+            wait = float(getattr(settings, "TALLY_AGENT_READ_TIMEOUT", 25))
+            expires = timezone.now() + timedelta(seconds=wait + 30)
+        else:
+            # WRITE: deterministic key, so an identical resend attaches to the SAME job and can never create a second write.
+            key = hashlib.sha256((str(self.batch.pk) + chr(10) + body).encode()).hexdigest()
+            wait = float(getattr(settings, "TALLY_AGENT_RESULT_TIMEOUT", 90))
+            expires = timezone.now() + timedelta(minutes=15)
         job, _ = LocalTallyJob.objects.get_or_create(
             idempotency_key=key,
             defaults={"agent": self.agent, "batch": self.batch, "payload": {"operation": operation_name, "body": body, "headers": headers},
-                      "expires_at": timezone.now() + timedelta(minutes=15)},
+                      "expires_at": expires},
         )
         if job.agent_id != self.agent.id:
             raise TallyConnectionError("TALLY_AGENT_SCOPE_MISMATCH", "The Tally request belongs to another device.")
         if not job.payload.get("operation"):
             job.payload = {**job.payload, "operation": operation_name}
             job.save(update_fields=["payload"])
-        deadline = time.monotonic() + float(getattr(settings, "TALLY_AGENT_RESULT_TIMEOUT", 90))
+        deadline = time.monotonic() + wait
         last_beat = 0.0
         while time.monotonic() < deadline:
             if time.monotonic() - last_beat >= 5:
@@ -57,8 +73,13 @@ class LocalAgentTallyClient:
                 raise TallyConnectionError("TALLY_AGENT_INVALID_ACK", "Agent returned no Tally response.")
             if job.status in (LocalTallyJob.FAILED, LocalTallyJob.RETRYABLE, LocalTallyJob.EXPIRED):
                 raise TallyConnectionError("TALLY_AGENT_JOB_FAILED", job.error_message or "Local Tally agent could not complete the request.")
-            time.sleep(0.2)
-        raise TallyConnectionError("TALLY_AGENT_RESULT_UNKNOWN", "Tally acknowledgement is pending; reconciliation is required before retrying.")
+            time.sleep(0.3)   # 0.2s polling cost 5 DB queries/s per waiting request
+        if read:
+            # Safe to drop: a read changes nothing. Expire it so the Connector never picks it up late or blocks behind it.
+            LocalTallyJob.objects.filter(pk=job.pk, status__in=(LocalTallyJob.QUEUED, LocalTallyJob.CLAIMED, LocalTallyJob.SENDING)).update(
+                status=LocalTallyJob.EXPIRED, error_message="Read request timed out waiting for the Connector.")
+            raise TallyConnectionError("TALLY_AGENT_READ_TIMEOUT", f"The Connector did not answer a read request within {int(wait)} seconds. Nothing was changed in Tally. Check that the Connector and TallyPrime are running, then retry.")
+        raise TallyConnectionError("TALLY_AGENT_RESULT_UNKNOWN", "Tally acknowledgement is pending; reconciliation is required before retrying. The write was NOT retried; check Tally before sending again.")
 
     def _heartbeat(self):
         # Keep the import job alive while waiting for the agent, otherwise a

@@ -300,6 +300,13 @@ class NextJobView(PublicConnectorView):
         LocalTallyAgent.objects.select_for_update().get(pk=agent.pk)
         jobs = LocalTallyJob.objects.filter(agent=agent)
         jobs.filter(status=LocalTallyJob.QUEUED, expires_at__lte=timezone.now()).update(status=LocalTallyJob.EXPIRED)
+        # A READ stuck in SENDING (Connector crashed after claiming it, or its result was lost) would otherwise be handed back first on
+        # every poll and starve everything queued behind it. Reads change nothing in Tally, so they are expired. Writes are never touched.
+        from .tally.connector_protocol import is_read_operation
+        stale = timezone.now() - timedelta(seconds=120)
+        for stuck in jobs.filter(status__in=(LocalTallyJob.SENDING, LocalTallyJob.CLAIMED), claimed_at__lt=stale)[:50]:
+            if is_read_operation((stuck.payload or {}).get('operation')):
+                LocalTallyJob.objects.filter(pk=stuck.pk).update(status=LocalTallyJob.EXPIRED, error_message='Read request was not completed by the Connector.')
         job = jobs.select_for_update().filter(status=LocalTallyJob.SENDING).order_by('created_at').first()
         if not job:
             job = jobs.select_for_update().filter(status=LocalTallyJob.QUEUED,
