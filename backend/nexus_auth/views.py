@@ -79,6 +79,8 @@ def detected_tally(request):
                                "or not activated). Activate your TallyPrime license, then click Retry."}
         return {"detected": False, "code": "tally_not_running", "message": "TallyPrime is not running or its serial number could not be verified. Open TallyPrime and retry."}
     agent = LocalTallyAgent.objects.filter(browser_device=fp).order_by("-last_seen_at").first() if fp else None
+    if fp and not agent:   # a paired Connector that proved, over this PC's loopback, that it is here (ConnectorPresenceView)
+        agent = LocalTallyAgent.objects.filter(pk=cache.get(f"presence:{digest(fp)}") or 0).first()
     if not agent or not online(agent):
         return {"detected": False, "code": "connector_offline", "message": "This server has no report from your Connector. Start the GSTR2Tally Connector and make sure it is set to this same server, then retry."}
     if not agent.tally_reachable or not agent.detected_serial:
@@ -556,13 +558,30 @@ class ConnectorPairView(PublicView):
         # Only a caller holding this Connector's proof (readable on its own PC) learns why.
         if row.consumed_at:
             return bad("This Connector is already paired with an account. Sign in to continue.", "connector_paired")
-        if row.owner_id:
+        if row.owner:
             return bad("This Connector is already being linked to a signed-in account. Sign in with the account registered for the "
                        "Tally serial on this PC.", "connector_linked")
         # No account yet: the proof holder's current browser is the one that shows the serial (storage cleared, other browser).
         row.browser_device = fp
         row.save(update_fields=["browser_device"])
         return Response({"paired": True})
+
+
+class ConnectorPresenceView(PublicView):
+    """Registration on a PC whose Connector is already paired: the Connector answers a single-use challenge, and this browser may
+    then see the Tally serial it reports. Grants no account, pairing or device access."""
+    throttle_classes = [PollThrottle]
+
+    def post(self, request):
+        from gst_tally.connector import link_proof
+        fp = fingerprint(request)
+        if not fp:
+            return bad("This browser could not be identified. Reload the page and try again.", "browser_unknown")
+        agent, challenge, refused = link_proof(request, f"presence-challenge:{digest(fp)}")
+        if refused is not None or agent is None:
+            return refused
+        cache.set(f"presence:{digest(fp)}", agent.pk, 900)
+        return Response({"present": True})
 
 
 class ConnectorDiscoveryView(PublicView):

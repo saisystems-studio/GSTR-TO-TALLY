@@ -43,6 +43,7 @@ export const getNexusConfig = () => Promise.race([
 ])
 export const detectTallySerial = () => request('/tally/detect/', null, 'GET')
 export const pairConnector = (enrollment_id, proof) => request('/connector/pair/', { enrollment_id, proof })
+export const connectorPresence = body => request('/connector/presence/', body)
 export const nexusRegister = values => request('/register/', values)
 export const nexusLogin = async (userId, password, confirmTransfer) => saveSession(await request('/login/', { user_id: userId, password, device: device(), ...(confirmTransfer === true ? { confirm_transfer: true } : confirmTransfer === false ? { confirm_transfer: false } : {}) }))
 export const nexusChangePassword = (ticket, current_password, new_password) => request('/password/change/', { ticket, current_password, new_password })

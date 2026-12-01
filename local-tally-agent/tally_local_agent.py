@@ -34,7 +34,7 @@ CONFIG_PATH = APP_DIR / 'credentials.dat'
 TALLY_URL = 'http://127.0.0.1:9000'
 API_PREFIX = '/api/gst-tally/local-agent/'
 HEALTH_PORT = 47831
-CONNECTOR_VERSION = '1.3.1'
+CONNECTOR_VERSION = '1.3.2'
 PROTOCOL_VERSION = 2   # /health exposes version, protocol and server.origin from this level
 class HealthState(TypedDict):
     paired: bool
@@ -600,7 +600,7 @@ def enroll(origin, config):
         save_private(CONFIG_PATH, config)
 
 
-HB = {'lock': threading.Lock(), 'busy': False, 'identity': None, 'identity_at': 0.0, 'health': None, 'health_at': 0.0}
+HB: dict[str, Any] = {'lock': threading.Lock(), 'denied': 0, 'busy': False, 'identity': None, 'identity_at': 0.0, 'health': None, 'health_at': 0.0}
 
 
 def heartbeat_loop(origin, config):
@@ -622,10 +622,37 @@ def heartbeat_loop(origin, config):
                         HB['identity'], HB['identity_at'] = identity, time.monotonic()
                 _, health = api(origin, API_PREFIX+'heartbeat/', {**identity, **(LICENSE_META_CACHE.get('meta') or {})}, token)
                 with HB['lock']:
-                    HB['health'], HB['health_at'] = health, time.monotonic()
+                    HB['health'], HB['health_at'], HB['denied'] = health, time.monotonic(), 0
+        except urllib.error.HTTPError as exc:
+            HB['denied'] = HB['denied'] + 1 if credential_denied(exc) else 0
+            logging.warning('Heartbeat refused (HTTP %d).', exc.code)
         except Exception as exc:
             logging.warning('Heartbeat failed (%s: %s).', type(exc).__name__, str(exc)[:120])
         time.sleep(3)
+
+
+DENIED_LIMIT = 15   # consecutive definite refusals of this credential (about a minute)
+
+
+def credential_denied(exc):
+    """The server itself says this credential is unknown or its device is no longer active; never a proxy or network fault."""
+    if exc.code != 401:
+        return False
+    try:
+        return 'Invalid connector credential' in exc.read(2000).decode('utf-8', 'replace')
+    except (OSError, ValueError):
+        return False
+
+
+def start_new_pairing(config, reason):
+    """Keeps the previous pairing in a backup file and offers a fresh pairing. Licence, device and account checks all apply again."""
+    save_private(CONFIG_PATH.with_name(f"credentials.{str(config.get('installation_id'))[:8]}.bak"), config)
+    config.clear()
+    config['installation_id'] = str(uuid.uuid4())
+    save_private(CONFIG_PATH, config)
+    with HB['lock']:
+        HB['health'], HB['identity'], HB['denied'] = None, None, 0
+    logging.info('%s; waiting for a new pairing.', reason)
 
 
 def run(origin):
@@ -641,13 +668,9 @@ def run(origin):
         try:
             if SWITCH.is_set():   # between jobs only; the previous pairing is kept in a backup, nothing is revoked
                 SWITCH.clear()
-                save_private(CONFIG_PATH.with_name(f"credentials.{str(config.get('installation_id'))[:8]}.bak"), config)
-                config.clear()
-                config['installation_id'] = str(uuid.uuid4())
-                save_private(CONFIG_PATH, config)
-                with HB['lock']:
-                    HB['health'], HB['identity'] = None, None
-                logging.info('Account switch accepted; waiting for a new pairing.')
+                start_new_pairing(config, 'Account switch accepted')
+            elif config.get('token') and HB['denied'] >= DENIED_LIMIT:
+                start_new_pairing(config, 'The server no longer accepts this pairing')
             LINK.update(token=config.get('token') or '', agent_id=(config.get('scope') or {}).get('agent_id'))
             HEALTH['paired'] = bool(config.get('token'))
             HEALTH['enrollment'] = pairing_offer(config)
