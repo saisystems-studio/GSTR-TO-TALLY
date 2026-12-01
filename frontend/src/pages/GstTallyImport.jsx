@@ -29,6 +29,7 @@ import {
   getTallyImportJobStatus,
   pauseTallyImportJob,
   prepareTallyMasters,
+  getTallyMastersStatus,
   previewTallyVouchers,
   resolveBatchCompany,
   resumeTallyImportJob,
@@ -568,6 +569,31 @@ export default function GstTallyImport({ user, onLogout, subscription }) {
       setVerifyStage(null)
       go('masters')   // proceed immediately: no artificial delay after the backend has answered
     } catch (error) {
+      if (error?.code === 'MASTER_PREPARATION_IN_PROGRESS') {
+        // Another preparation for this batch is already running: never POST again. Track it with read-only status polling.
+        const deadline = Date.now() + CONFIRM_REQUEST_TIMEOUT_MS
+        let tracked = null
+        while (Date.now() < deadline) {
+          await new Promise(resolve => window.setTimeout(resolve, 3000))
+          const status = await getTallyMastersStatus(batch.id, companyName.trim()).catch(() => null)
+          if (status && status.result && status.ready) { tracked = status.result; break }
+          if (status && !status.in_progress) break
+        }
+        window.clearTimeout(timer)
+        if (tracked) {
+          setMasterResult(normalizeCompanyVerificationResult(tracked, companyName.trim()))
+          setConfirmed(true)
+          setVerifyStage(null)
+          confirmInFlight.current = false
+          setBusy('')
+          go('masters')
+          return
+        }
+        const stalled = 'Master preparation did not complete. Check Tally and the Connector, then press Retry.'
+        setConfirmError(stalled)
+        notify(stalled, 'error')
+        return
+      }
       const message = error?.name === 'AbortError'
         ? `Preparing Tally masters took longer than ${Math.round(CONFIRM_REQUEST_TIMEOUT_MS / 1000)} seconds and was stopped. Check that Tally and the Connector are running, then retry.`
         : (error?.message || 'Unable to prepare Tally masters.')

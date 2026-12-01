@@ -58,8 +58,10 @@ export default function Step3Verification({ companyInfo, companyResult, licenseR
   const autoAdvanced = useRef(null)
   useEffect(() => {
     if (!complete || confirmDone || confirmLoading || confirmError || !onConfirmMasters) return
-    if (autoAdvanced.current === licenseResult) return
-    autoAdvanced.current = licenseResult
+    // Exactly one automatic start per mounted verification: a re-created licenseResult (re-verification, re-render) must not
+    // fire another prepare POST. After a failure the user retries explicitly with the Retry button.
+    if (autoAdvanced.current) return
+    autoAdvanced.current = true
     onConfirmMasters()
   }, [complete, confirmDone, confirmLoading, confirmError, licenseResult, onConfirmMasters])
   if (!licenseResult && !needsPick) return null
@@ -109,7 +111,7 @@ export default function Step3Verification({ companyInfo, companyResult, licenseR
           {licenseResult && local && local.paired === false && <LoadingButton className="step3-primary" loading={pairBusy} disabled={!local.enrollment} onClick={pairConnector}>Pair Connector</LoadingButton>}
           <button className="step3-secondary" onClick={() => setVisible(false)}>Close</button>
           {!needsPick && !complete && <LoadingButton className="step3-primary" onClick={onRetryLicense}>Retry Verification</LoadingButton>}
-          {complete && <LoadingButton className="step3-primary" loading={confirmLoading} disabled={!complete || confirmDone} onClick={onConfirmMasters}>{confirmDone ? 'Confirmed' : confirmError ? 'Retry' : 'Confirm & Continue'}</LoadingButton>}
+          {complete && <LoadingButton className="step3-primary" loading={confirmLoading} disabled={!complete || confirmDone || confirmLoading} onClick={onConfirmMasters}>{confirmDone ? 'Confirmed' : confirmError ? 'Retry' : 'Confirm & Continue'}</LoadingButton>}
         </footer>
       </section>
     </div>, document.body)}
