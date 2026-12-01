@@ -513,6 +513,23 @@ def verify_voucher(client, company, voucher, expected_master_id=None):
             "query_back_diagnostics": query_back_diagnostics}
 
 
+def verify_against_read(client, company, voucher, read):
+    """Verify ``voucher`` against a company read this run already made, with the same field comparison as verify_voucher.
+
+    Only a full match is accepted from the held read; anything else is decided by a fresh verify_voucher query."""
+    match = find_voucher(read.get("vouchers") or [], voucher) if read.get("query_valid") else None
+    if match:
+        match = {**match, "ledger_entries": match.get("ledger_entries") or match.get("taxable_allocations") or []}
+        details = _verification_details(voucher, match)
+        if details["matched"]:
+            return {"found": True, "query_valid": True, "identifier": match["identifier"],
+                    "voucher_type": match["voucher_type"], "party": match["party"],
+                    "voucher_number": match["voucher_number"], "source_reference": match["reference"],
+                    "guid": match["guid"], "master_id": match["master_id"], "alter_id": match["alter_id"],
+                    **details, "reason": "Voucher confirmed by this run's Tally read", "source": read.get("source", "")}
+    return verify_voucher(client, company, voucher)
+
+
 def verify_voucher_with_retry(client, company, voucher, expected_master_id=None,
                                delays=QUERY_BACK_RETRY_DELAYS, sleep=time.sleep):
     """Query-back only, retried a few times for read-after-write visibility

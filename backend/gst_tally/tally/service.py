@@ -64,6 +64,7 @@ from .validators import INVOICE_ROUNDING_TOLERANCE, dec, money, validate_voucher
 from .voucher_builder import build_voucher
 from .batch_import import batch_response_is_complete, iter_voucher_batches
 from . import voucher_verification as voucher_verification_module
+from .response_parser import TallyResponse
 from .voucher_verification import find_voucher, query_vouchers
 
 # The retry helpers live in voucher_verification.py, but the app/tests patch
@@ -3381,6 +3382,33 @@ def _persist_confirmed_batch(client, batch, batch_items, response, target_name, 
 
 
 
+UNCERTAIN_WRITE_SETTLE_SECONDS = 20
+
+
+def _send_voucher_chunk(client, payload):
+    """Send one chunk. A write whose answer was lost may still have completed in Tally, so it is never treated as failed or
+    resent: an empty response is returned and the caller resolves every voucher by read-back."""
+    try:
+        return client.import_data_batch(payload), ""
+    except TallyConnectionError as exc:
+        if not _is_relay(client) or exc.code in (
+                "TALLY_AGENT_WRITE_NOT_SENT", "TALLY_AGENT_UNRESPONSIVE", "TALLY_AGENT_OFFLINE", "TALLY_AGENT_SCOPE_MISMATCH"):
+            raise   # definitely not sent
+        logger.warning("Voucher write outcome unknown; resolving by read-back: %s", exc)
+        time.sleep(UNCERTAIN_WRITE_SETTLE_SECONDS)   # Tally may still be finishing the import
+        return TallyResponse(), str(exc)
+
+
+def _stop_if_unresolved(uncertain, rows, chunk_size):
+    """After an unknown write, continue only when read-back confirmed every voucher of that chunk."""
+    pending = [row for row in rows[-chunk_size:] if row["status"] != "Imported"] if uncertain else []
+    if pending:
+        raise TallyConnectionError(
+            "TALLY_WRITE_UNCONFIRMED",
+            f"Tally did not answer a voucher write in time and {len(pending)} voucher(s) were not found on read-back. "
+            "Nothing more was sent. Wait for Tally to finish, then Retry: vouchers already in Tally are not sent again.")
+
+
 def import_batch(batch, client=None, progress_callback=None, should_pause_callback=None):
     client = client or TallyClient()
     logger.info("IMPORT START batch_id=%s", batch.id)
@@ -4563,7 +4591,7 @@ def import_batch(batch, client=None, progress_callback=None, should_pause_callba
             total_xml_bytes += len(batch_payload)
             logger.info("TALLY SEND START batch_id=%s chunk_number=%s voucher_count=%s", batch.id, chunk_number, len(batch_items))
             send_started = time.perf_counter()
-            response = client.import_data_batch(batch_payload)
+            response, uncertain = _send_voucher_chunk(client, batch_payload)
             tally_elapsed_ms += (time.perf_counter() - send_started) * 1000
             logger.info("TALLY RESPONSE batch_id=%s chunk_number=%s created=%s altered=%s errors=%s ignored=%s exceptions=%s",
                         batch.id, chunk_number, response.created, response.altered, response.errors, response.ignored, response.exceptions)
@@ -4579,6 +4607,7 @@ def import_batch(batch, client=None, progress_callback=None, should_pause_callba
                     note=(f"Tally's batch response was not a clean count (created={response.created} altered={response.altered} "
                           f"errors={response.errors} ignored={response.ignored} exceptions={response.exceptions}); "
                           "each voucher was resolved by read-back instead."))
+                _stop_if_unresolved(uncertain, batch_results, len(batch_items))
                 # This chunk's vouchers were each resolved by read-back above and are never resent. The REMAINING chunks hold
                 # different vouchers, so they are still sent: one unclean chunk must not leave every later voucher unprocessed.
                 ambiguous_chunk = ambiguous_chunk or (chunk_number, [], response)
@@ -4710,7 +4739,7 @@ def import_batch(batch, client=None, progress_callback=None, should_pause_callba
                     break
                 logger.info("TALLY SEND START batch_id=%s chunk_number=%s voucher_count=%s (hybrid)",
                             batch.id, chunk_number, len(batch_items))
-                response = client.import_data_batch(batch_payload)
+                response, uncertain = _send_voucher_chunk(client, batch_payload)
                 complete = batch_response_is_complete(response, len(batch_items))
                 note = "" if complete else (
                     f"Tally's batch response was not a clean count (created={response.created} altered={response.altered} "
@@ -4722,6 +4751,7 @@ def import_batch(batch, client=None, progress_callback=None, should_pause_callba
                     client, batch, batch_items, response, target_name,
                     lambda v: _key(company["gstin"], v, batch.company_scope_id or scope_id),
                     invoices_by_id, results, note=note)
+                _stop_if_unresolved(uncertain, results, len(batch_items))
                 prepass_ids.update(v["invoice_id"] for v in batch_items)
                 if progress_callback:
                     try:
@@ -5012,7 +5042,11 @@ def import_batch(batch, client=None, progress_callback=None, should_pause_callba
         tally_match = find_voucher(preflight["vouchers"], voucher)
         if tally_match:
             try:
-                existing_check = verify_voucher(client, target_name, voucher)
+                # Through the Connector one query returns the whole company, so never repeat it per voucher when the
+                # preflight read of this same run already proves a full match.
+                existing_check = (
+                    voucher_verification_module.verify_against_read(client, target_name, voucher, preflight)
+                    if _is_relay(client) else verify_voucher(client, target_name, voucher))
             except TallyConnectionError as exc:
                 # A transient Tally read failure during this duplicate-check
                 # query must never abort the rest of the batch (see task spec:

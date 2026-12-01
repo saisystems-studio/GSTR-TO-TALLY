@@ -52,3 +52,18 @@ test('partial result: Imported / Not Imported / Remaining counters and Retry ref
   expect(text()).toContain('400'); expect(text()).toContain('200')
   expect(buttons().some(b => b.textContent.includes('Retry Import'))).toBe(true)
 })
+
+test('a re-upload of 213 already imported records shows 213, not zero', async () => {
+  await render({ batch: { id: 12, file_name: 'a.json', duplicate_rows: 213, imported_rows: 0 }, voucherResult: { summary: { total: 0, eligible: 0 } },
+    result: { import_status: 'Import Failed', summary: { total: 0 } } })
+  expect(text()).not.toContain('No Valid Invoice Records')
+  expect(text()).not.toContain('Import Did Not Complete')
+  expect(text()).toContain('All 213 records in this file were imported earlier')
+  expect(text()).toContain('213 of 213 processed')
+  expect(buttons().find(b => b.textContent.includes('Retry Import'))).toBeFalsy()
+})
+
+test('a genuinely empty file still says there are no records', async () => {
+  await render({ batch: { id: 13, file_name: 'a.json', duplicate_rows: 0, imported_rows: 0 }, voucherResult: { summary: { total: 0 } } })
+  expect(text()).toContain('No Valid Invoice Records')
+})
