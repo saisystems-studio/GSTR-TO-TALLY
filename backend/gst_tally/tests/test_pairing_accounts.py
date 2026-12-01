@@ -140,5 +140,13 @@ class PairingAccountTests(TestCase):
         self.assertEqual(self.nexus_pair(item, "old-browser").status_code, 200)
         self.assertEqual(self.nexus_pair(item, "new-browser").status_code, 200)   # storage cleared or another browser on this PC
         self.assertEqual(self.pair("first", item).status_code, 200)
-        self.assertEqual(self.nexus_pair(item, "new-browser").json()["code"], "connector_linked")
+        self.assertEqual(self.nexus_pair(item, "fresh-profile").status_code, 200)   # reserved elsewhere: serial only, owner kept
+        detect = lambda fp: self.public.get("/api/nexus/tally/detect/", HTTP_X_DEVICE_FINGERPRINT=fp).json()
+        self.assertEqual(detect("fresh-profile")["tally_serial"], SERIALS["second"])
+        self.assertFalse(detect("unrelated")["detected"])
+        row = ConnectorEnrollment.objects.get()
+        self.assertEqual((row.owner, row.browser_device), (self.users["first"], "first-browser"))
+        row.discovery.last_seen_at = timezone.now() - timedelta(minutes=5)
+        row.discovery.save()
+        self.assertFalse(detect("fresh-profile")["detected"])
         self.assertEqual(self.nexus_pair(item, "new-browser", proof="wrong").json()["code"], "pairing_invalid")
