@@ -1,3 +1,4 @@
+from gst_tally.services.ownership import owner_scope
 from collections import OrderedDict
 from decimal import Decimal
 from gst_tally.services.party_ledger_name import clean_party_name, resolve_party_ledger_name
@@ -48,6 +49,7 @@ def normalized_vouchers(batch, company):
     parties = {p.gstin: p for p in models.GSTParty.objects.filter(
         gstin__in=invoice_gstins)}
     saved_ledgers = {m.gstin: m.tally_ledger_name for m in models.GSTLedgerMapping.objects.filter(
+        owner_scope=owner_scope(batch.uploaded_by_id, (batch.company_details or {}).get("selected_tally_company")),
         gstin__in=invoice_gstins, is_active=True)}
     groups = OrderedDict()
     for row in actionable.order_by("id"):
