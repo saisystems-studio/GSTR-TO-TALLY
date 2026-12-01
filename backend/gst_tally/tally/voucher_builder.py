@@ -98,7 +98,7 @@ def build_voucher(voucher, company, period=None):
     ET.SubElement(variables, "SVCURRENTCOMPANY").text = company
 
     invoice_date = date.fromisoformat(voucher["invoice_date"])
-    voucher_date = date.fromisoformat(voucher.get("voucher_date") or voucher["invoice_date"])
+    voucher_date = invoice_date   # never a carried-forward date, even for batches uploaded before this rule
     required_period = period or financial_year_details(voucher_date)
     ET.SubElement(variables, "SVFROMDATE", {"TYPE": "Date"}).text = required_period["start"].strftime("%d-%b-%Y")
     ET.SubElement(variables, "SVTODATE", {"TYPE": "Date"}).text = required_period["end"].strftime("%d-%b-%Y")

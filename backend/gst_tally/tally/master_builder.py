@@ -1,7 +1,6 @@
 from datetime import date
 from decimal import Decimal
 from xml.etree import ElementTree as ET
-from gst_tally.services.company import get_financial_year_start
 from .mappings import clean_name
 from .return_mapping import extract_rate_from_name
 
@@ -20,21 +19,29 @@ def envelope(company=""):
     request = ET.SubElement(data, "REQUESTDATA")
     return root, request
 
-def _applicable_from(master):
-    """Use the current Tally company's Books Beginning From date when available."""
-    company_books_from = master.get("company_books_from")
-    if company_books_from:
-        if isinstance(company_books_from, date):
-            return company_books_from.strftime("%Y%m%d")
-        try:
-            return date.fromisoformat(str(company_books_from).replace("/", "-")).strftime("%Y%m%d")
-        except ValueError:
-            pass
+def _ymd(value):
+    if isinstance(value, date):
+        return value.strftime("%Y%m%d")
     try:
-        parsed = date.fromisoformat(str(master.get("applicable_from") or ""))
+        return date.fromisoformat(str(value or "").strip().replace("/", "-")).strftime("%Y%m%d")
     except ValueError:
-        return "20230401"
-    return get_financial_year_start(parsed).strftime("%Y%m%d")
+        return ""
+
+
+def _applicable_from(master):
+    """Effective date of a ledger's dated GST/mailing details. Never a default or an assumed financial-year start.
+
+    A repair keeps the date the ledger already has in Tally; a new ledger starts on the company's books-beginning date as
+    read from Tally; without that (direct local client) on the invoice date itself."""
+    existing, books = _ymd(master.get("existing_applicable_from")), _ymd(master.get("company_books_from"))
+    if existing and books and existing < books:
+        existing = ""   # Tally never treats an entry older than the books as effective: add one, leave that entry alone
+    found = existing or books or _ymd(master.get("applicable_from"))
+    if not found:
+        raise ValueError(f"The GST effective date for '{master.get('name', '')}' is not known: "
+                         "Tally's books-beginning date could not be read.")
+    return found
+
 
 def _rate_text(value):
     return f"{Decimal(str(value or '0')):g}"
@@ -108,10 +115,10 @@ def build_master(master, company="", rate_mode="both"):
                 ET.SubElement(node, "COUNTRYNAME").text = "India"
             if master.get("pincode"): ET.SubElement(node, "PINCODE").text = master["pincode"]
             if master.get("registration_type"): ET.SubElement(node, "GSTREGISTRATIONTYPE").text = master["registration_type"]
-            applicable = _applicable_from(master)
+            applicable = _applicable_from({**master, "existing_applicable_from": master.get("existing_registration_from")})
             if master.get("gstin"):
                 registration = ET.SubElement(node, "LEDGSTREGDETAILS.LIST")
-                ET.SubElement(registration, "APPLICABLEFROM").text = applicable
+                ET.SubElement(registration, "APPLICABLEFROM").text = _applicable_from({**master, "existing_applicable_from": master.get("existing_mailing_from")})
                 if master.get("registration_type"): ET.SubElement(registration, "GSTREGISTRATIONTYPE").text = master["registration_type"]
                 if master.get("state"): ET.SubElement(registration, "STATE").text = master["state"]
                 if master.get("place_of_supply") or master.get("state"):

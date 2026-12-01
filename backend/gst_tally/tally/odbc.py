@@ -516,6 +516,62 @@ def live_tally_period():
     return _parse_period_date(start.group(1) if start else ""), _parse_period_date(end.group(1) if end else "")
 
 
+def read_open_period(client, company):
+    """The open period (Alt+F2) of ``company``, read from TallyPrime now. Raises with the actual reason; never a default."""
+    from .client import TallyConnectionError
+    from .read_parsers import parse_company_query_response
+    parsed = parse_company_query_response(client.post(build_company_query_xml()))
+    if not parsed.get("query_valid"):
+        raise TallyConnectionError("TALLY_PERIOD_UNAVAILABLE", f"Tally's open period could not be read: {parsed.get('reason')}")
+    rows = [c for c in parsed["companies"] if normalize_company_name(c["name"]) == normalize_company_name(company)]
+    if not rows:
+        opened = ", ".join(c["name"] for c in parsed["companies"]) or "none"
+        raise TallyConnectionError("TALLY_PERIOD_UNAVAILABLE",
+                                   f"Company '{company}' is not open in Tally (open: {opened}), so its period could not be read.")
+    start, end = _parse_period_date(rows[0]["financial_year_from"]), _parse_period_date(rows[0]["financial_year_to"])
+    if not start or not end or start > end:
+        raise TallyConnectionError(
+            "TALLY_PERIOD_UNAVAILABLE",
+            f"Tally did not report a usable open period for '{company}' (from '{rows[0]['financial_year_from'] or '-'}', "
+            f"to '{rows[0]['financial_year_to'] or '-'}'). Set it with Alt+F2 in Tally and retry.")
+    return start, end
+
+
+def read_books_from(client, company):
+    """The company's Books Beginning From date, read from TallyPrime now. Raises with the actual reason; never a default."""
+    from xml.etree import ElementTree as ET
+    from .client import TallyConnectionError
+    from .read_parsers import _sanitize, _tally_date
+    root = ET.Element("ENVELOPE")
+    header = ET.SubElement(root, "HEADER")
+    for tag, text in (("VERSION", "1"), ("TALLYREQUEST", "Export"), ("TYPE", "Object"), ("SUBTYPE", "Company")):
+        ET.SubElement(header, tag).text = text
+    ET.SubElement(header, "ID", {"TYPE": "Name"}).text = company
+    desc = ET.SubElement(ET.SubElement(root, "BODY"), "DESC")
+    ET.SubElement(ET.SubElement(desc, "STATICVARIABLES"), "SVCURRENTCOMPANY").text = company
+    ET.SubElement(ET.SubElement(desc, "FETCHLIST"), "FETCH").text = "BooksFrom"
+    raw = client.post(ET.tostring(root, encoding="utf-8"))
+    text = raw.decode("utf-8", "replace") if isinstance(raw, bytes) else str(raw or "")
+    try:
+        found = ET.fromstring(_sanitize(text)).findtext(".//BOOKSFROM")
+    except ET.ParseError:
+        found = ""
+    books = _parse_period_date(_tally_date(found))
+    if not books:
+        raise TallyConnectionError("TALLY_BOOKS_DATE_UNAVAILABLE",
+                                   f"Tally did not report the books-beginning date of '{company}', so no GST effective date was assumed.")
+    return books
+
+
+def period_fields(raw_from, raw_to):
+    """Display fields for the period Tally reported; an explicit error when it reported none."""
+    start, end = _parse_period_date(raw_from), _parse_period_date(raw_to)
+    if start and end and start <= end:
+        return {"financial_year": f"{start:%d %b %Y} - {end:%d %b %Y}", "financial_year_available": True, "financial_year_error": ""}
+    return {"financial_year": "", "financial_year_available": False,
+            "financial_year_error": "TallyPrime did not report its open period. Set it with Alt+F2 in Tally."}
+
+
 def odbc_company_period(connect=None, requested_company=""):
     """Selected company's books range plus the LIVE open period (``period_from`` / ``ending_at``).
 

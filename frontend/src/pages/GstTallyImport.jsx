@@ -43,6 +43,7 @@ import { chooseAnotherFile, duplicateFileNoticeFromError } from '../utils/duplic
 import { finalImportToast } from '../utils/importOutcome'
 import { licenseFailureUi } from '../utils/licenseSecurityUi'
 import { getProcessingStage, getProcessingVisualMode, PROCESSING_READY_COMPLETE_MS } from '../utils/processingAnimation'
+import { liveTallyText } from '../utils/liveTally'
 import { masterProgressText, waitForMasterJob } from '../utils/masterJob'
 import { buildPrepState, canStartImport, companyDetailsReadiness, confirmMastersReadiness, defaultFileFormat, detectFileFormat, fileFormatExtension, filterMastersRows, isTallyConnectionReady, mastersSummaryFromRows, normalizeCompanyVerificationResult, readyBreakdownText, searchMastersRows, shouldAutoStartImport, tallyConnectionErrorMessage, FILE_FORMATS, fileFormatAccept } from '../utils/workflowState'
 import '../styles/gst-tally.css'
@@ -554,6 +555,17 @@ export default function GstTallyImport({ user, onLogout, subscription }) {
   // "Preparing masters" / Masters Ready as the active step while this runs.
   const confirmInFlight = useRef(false)
   // One POST starts (or attaches to) the batch's background job; after that only the read-only GET is used.
+  // What TallyPrime has open right now (company and Alt+F2 period), refreshed while the import steps are on screen. Display only.
+  const [liveTally, setLiveTally] = useState(null)
+  useEffect(() => {
+    if (!batch?.id || !['masters', 'vouchers', 'import'].includes(screen)) return undefined
+    let stopped = false
+    const refresh = () => getTallyConnection().then(value => { if (!stopped) setLiveTally(value) })
+      .catch(error => { if (!stopped) setLiveTally({ financial_year_error: error.message || 'Tally status is unavailable.' }) })
+    refresh()
+    const timer = window.setInterval(refresh, 10000)
+    return () => { stopped = true; window.clearInterval(timer) }
+  }, [batch?.id, screen])
   const runMasterPreparation = async force => {
     const controller = new AbortController()
     const timer = window.setTimeout(() => controller.abort(), 45000)   // starting a background job is quick
@@ -919,6 +931,7 @@ export default function GstTallyImport({ user, onLogout, subscription }) {
       onRetrySandboxLookup={retrySandboxLookup}
       sandboxRetryBusy={sandboxRetryBusy}
     />}
+    {!showProfile && ['masters', 'vouchers', 'import'].includes(screen) && liveTally && <p className="import-block-reason" style={liveTally.financial_year ? { color: 'inherit' } : undefined} role="status">{liveTallyText(liveTally)}</p>}
     {!showProfile && screen === 'masters' && <MastersScreen result={masterResult} loading={busy === 'masters'} onRefresh={refreshMastersStatus} onContinue={generateVouchersFromMasters} />}
     {!showProfile && screen === 'vouchers' && <VoucherScreen result={voucherResult} loading={busy === 'vouchers'} validated={vouchersValidated} batchId={batch?.id} reviewRow={reviewRow} onValidate={loadVouchers} onCorrected={correctVoucher} onReview={setReviewRow} onViewSkip={setSkipDetailRow} onContinue={() => go('import', null, { autoStartImport: true, fromVoucherPreview: true })} onRetrySandboxLookup={retrySandboxLookup} sandboxRetryBusy={sandboxRetryBusy} />}
     {skipDetailRow && <SkipReasonModal row={skipDetailRow} onClose={() => setSkipDetailRow(null)} />}

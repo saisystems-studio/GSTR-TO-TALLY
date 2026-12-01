@@ -70,7 +70,8 @@ def _gst_rate_details(ledger_rate):
 
 
 def _party_message(master):
-    applicable = _applicable_from(master)
+    applicable = _applicable_from({**master, "existing_applicable_from": master.get("existing_registration_from")})
+    mailing_from = _applicable_from({**master, "existing_applicable_from": master.get("existing_mailing_from")})
     # Verified against a live TallyPrime 7.1 instance: altering an existing
     # ledger that sends both the legacy top-level scalars (LEDSTATENAME/
     # COUNTRYNAME/PINCODE/GSTREGISTRATIONTYPE) and the dated
@@ -129,7 +130,7 @@ def _party_message(master):
         message["ledgstregdetails"] = [reg]
 
     mailing = {
-        "applicablefrom": applicable,
+        "applicablefrom": mailing_from,
         "mailingname": master.get("mailing_name") or master["name"],
         "country": "India",
     }

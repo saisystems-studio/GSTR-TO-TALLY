@@ -109,7 +109,10 @@ def snapshot(agent):
     label = ('Connector Required' if not agent else 'Connecting to Tally...' if not connected
              else 'Tally Not Running' if not reachable else
              'Ready to Import' if ready else 'Company Verification Required')
-    return {**(agent.identity if agent and reachable else {}), 'status': label, 'agent_status': label, 'connected': connected, 'verified': ready,
+    from .tally.odbc import period_fields
+    identity = agent.identity if agent and reachable else {}
+    period = period_fields(identity.get('financial_year_from'), identity.get('financial_year_to')) if reachable else {}
+    return {**identity, **period, 'status': label, 'agent_status': label, 'connected': connected, 'verified': ready,
             'tally_reachable': reachable, 'tally_connected': reachable,
             'company_open': bool(reachable and agent.detected_company_name),
             'read_connected': reachable, 'http_connected': reachable, 'can_import': ready,

@@ -892,6 +892,10 @@ def _ledger_from_xml_node(node, name, text):
             or node.findtext(".//LEDMAILINGDETAILS.LIST/COUNTRY")
             or ""
         ).strip(),
+        "registration_applicable_from": max(
+            (n.text or "").strip() for n in [*node.findall(".//LEDGSTREGDETAILS.LIST/APPLICABLEFROM"), ET.Element("x")]),
+        "mailing_applicable_from": max(
+            (n.text or "").strip() for n in [*node.findall(".//LEDMAILINGDETAILS.LIST/APPLICABLEFROM"), ET.Element("x")]),
         "registration_type": (
             node.findtext("GSTREGISTRATIONTYPE")
             or node.findtext(".//LEDGSTREGDETAILS.LIST/GSTREGISTRATIONTYPE")
