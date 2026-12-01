@@ -1,6 +1,7 @@
 import io
 import json
 import urllib.error
+from email.message import Message
 from django.test import SimpleTestCase
 from unittest.mock import patch
 
@@ -12,7 +13,7 @@ from nexus_auth.client import NexusError, call
 @override_settings(NEXUS_BASE_URL='http://localhost:8001', NEXUS_PRODUCT_ID='gstr2tally', NEXUS_PRODUCT_KEY='test')
 class ClientErrorTests(SimpleTestCase):
     def rejection(self, status, body):
-        error = urllib.error.HTTPError('http://localhost', status, 'error', {}, io.BytesIO(json.dumps(body).encode()))
+        error = urllib.error.HTTPError('http://localhost', status, 'error', Message(), io.BytesIO(json.dumps(body).encode()))
         with patch('nexus_auth.client.urllib.request.build_opener') as opener:
             opener.return_value.open.side_effect = error
             with self.assertRaises(NexusError) as caught:
