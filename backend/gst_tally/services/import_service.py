@@ -36,7 +36,7 @@ def cleanup_expired_processing_rows(now=None):
     """
     now = now or timezone.now()
     with transaction.atomic():
-        stale = list(GSTImportBatch.objects.select_for_update().filter(expires_at__lte=now))
+        stale = list(GSTImportBatch.objects.select_for_update().filter(expires_at__lte=now, isolated_at__isnull=True))
         for batch in stale:
             if batch.company_import_summary_id:
                 from .import_summary import update_company_import_summary
@@ -201,8 +201,10 @@ def import_file(file_obj, return_type, return_period, user=None, selected_tally_
     ]
     for row, voucher_hash in zip(rows, voucher_hashes):
         row["_voucher_identity_hash"] = voucher_hash
+    owner = user if user and user.is_authenticated else None
+    # An open session is continued only by the user who owns it. Another user of the same company gets their own batch.
     active_batch = GSTImportBatch.objects.select_for_update().filter(
-        company_gstin=company_gstin, gst_return_type=return_type,
+        uploaded_by=owner, isolated_at__isnull=True, company_gstin=company_gstin, gst_return_type=return_type,
         company_scope_id=company_scope_id, expires_at__gt=timezone.now(),
     ).order_by("-uploaded_at").first() if company_gstin else None
     registry_by_hash = (
@@ -243,7 +245,7 @@ def import_file(file_obj, return_type, return_period, user=None, selected_tally_
         company_resolution_status=metadata.get("company_resolution_status", ""),
         company_resolution_error=metadata.get("company_resolution_error", ""),
         tax_period=period, file_hash=file_hash, file_size=file_size, source_fingerprint=fingerprint,
-        uploaded_by=user if user and user.is_authenticated else None,
+        uploaded_by=owner,
         expires_at=timezone.now() + timedelta(hours=24))
     if active_batch and len(rows) > batch.total_rows:
         batch.total_rows = len(rows)

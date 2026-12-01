@@ -9,6 +9,7 @@ from datetime import date, datetime
 from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
+from gst_tally.services.ownership import ledger_scope, owned_key, owner_scope
 from gst_tally.models import (
     GSTInvoice,
     GSTLedgerMapping,
@@ -757,6 +758,11 @@ def _key(company, voucher, company_scope_id=""):
         ]
     )
     return hashlib.sha256(value.encode()).hexdigest()
+
+
+def _mapping_key(batch, company_name, key):
+    """Record identity of one voucher for one user and one Tally company."""
+    return owned_key(batch.uploaded_by_id, company_name, key)
 
 
 def voucher_result_key(result):
@@ -1927,6 +1933,7 @@ def prepare(batch, company_state=None):
         or batch.company_gstin
         or settings.TALLY_COMPANY_GSTIN,
     }
+    ledger_scope.set(owner_scope(batch.uploaded_by_id, _selected_company(batch)))
     vouchers = normalized_vouchers(batch, company)
     # Cross-batch/cross-file voucher-level duplicate protection (Step 5
     # preview): _key() already embeds the company GSTIN, voucher direction,
@@ -1947,11 +1954,13 @@ def prepare(batch, company_state=None):
     )
     previously_imported = {}
     if vouchers:
-        candidate_keys = {_key(company["gstin"], voucher, scope_id): voucher for voucher in vouchers}
+        candidate_keys = {_mapping_key(batch, _selected_company(batch), _key(company["gstin"], voucher, scope_id)): voucher for voucher in vouchers}
         previously_imported = {
             row["idempotency_key"]: row
             for row in TallyVoucherMapping.objects.filter(
                 idempotency_key__in=list(candidate_keys), import_status="Imported",
+                # Another user's batches are never read; Step 6 still checks every voucher against Tally itself.
+                batch__uploaded_by=batch.uploaded_by_id,
             ).exclude(batch=batch).values("idempotency_key", "batch_id", "imported_at")
         }
     # Party readiness is batch-scoped data. Resolve each GSTIN once instead
@@ -2041,7 +2050,7 @@ def prepare(batch, company_state=None):
         # a voucher that's already Invalid/Skipped/Needs Attention/Review
         # Required keeps that (more actionable) status regardless of whether
         # it also happens to match an earlier import.
-        duplicate_of = previously_imported.get(_key(company["gstin"], voucher, scope_id)) if status.startswith("Ready") else None
+        duplicate_of = previously_imported.get(_mapping_key(batch, _selected_company(batch), _key(company["gstin"], voucher, scope_id))) if status.startswith("Ready") else None
         if duplicate_of:
             status = "Already Imported"
             reason = (
@@ -2284,7 +2293,7 @@ def _master_already_exists(
     no property verification."""
     gstin = master.get("gstin", "")
     mapped = (
-        GSTLedgerMapping.objects.filter(gstin=gstin, is_active=True).first()
+        GSTLedgerMapping.objects.filter(owner_scope=ledger_scope.get(), gstin=gstin, is_active=True).first()
         if gstin
         else None
     )
@@ -2410,7 +2419,7 @@ def _ensure_master_rows(masters, target_name, client, progress=None):
             break
         mapped = (
             GSTLedgerMapping.objects.filter(
-                gstin=master.get("gstin", ""), is_active=True
+                owner_scope=ledger_scope.get(), gstin=master.get("gstin", ""), is_active=True
             ).first()
             if master.get("gstin")
             else None
@@ -2615,6 +2624,7 @@ def _ensure_master_rows(masters, target_name, client, progress=None):
                 actual_name = repair["name"]
             if gstin:
                 GSTLedgerMapping.objects.update_or_create(
+                    owner_scope=ledger_scope.get(),
                     gstin=gstin,
                     mapping_type="BOTH",
                     defaults={
@@ -2773,6 +2783,7 @@ def _ensure_master_rows(masters, target_name, client, progress=None):
             normalized_names[normalize_ledger_key(master["name"])] = master["name"]
             if master.get("gstin"):
                 GSTLedgerMapping.objects.update_or_create(
+                    owner_scope=ledger_scope.get(),
                     gstin=master["gstin"],
                     mapping_type="BOTH",
                     defaults={
@@ -3944,7 +3955,7 @@ def import_batch(batch, client=None, progress_callback=None, should_pause_callba
     for master in masters:
         mapped = (
             GSTLedgerMapping.objects.filter(
-                gstin=master.get("gstin", ""), is_active=True
+                owner_scope=ledger_scope.get(), gstin=master.get("gstin", ""), is_active=True
             ).first()
             if master.get("gstin")
             else None
@@ -4322,6 +4333,7 @@ def import_batch(batch, client=None, progress_callback=None, should_pause_callba
             master["name"] = actual_name
             if master.get("gstin"):
                 GSTLedgerMapping.objects.update_or_create(
+                    owner_scope=ledger_scope.get(),
                     gstin=master["gstin"],
                     mapping_type="BOTH",
                     defaults={
@@ -4523,6 +4535,7 @@ def import_batch(batch, client=None, progress_callback=None, should_pause_callba
                 normalized_names[normalize_ledger_key(master["name"])] = master["name"]
                 if master.get("gstin"):
                     GSTLedgerMapping.objects.update_or_create(
+                        owner_scope=ledger_scope.get(),
                         gstin=master["gstin"],
                         mapping_type="BOTH",
                         defaults={
@@ -4592,7 +4605,7 @@ def import_batch(batch, client=None, progress_callback=None, should_pause_callba
         eligible_before.append(eligible_before[-1] + int(_voucher_ready(candidate)))
     existing_mappings = {}
     candidate_mapping_keys = [
-        _key(company["gstin"], voucher, batch.company_scope_id or scope_id)
+        _mapping_key(batch, target_name, _key(company["gstin"], voucher, batch.company_scope_id or scope_id))
         for voucher in vouchers
         if _voucher_ready(voucher)
     ]
@@ -4683,7 +4696,7 @@ def import_batch(batch, client=None, progress_callback=None, should_pause_callba
                 # path will query Tally before any future write.
                 _persist_confirmed_batch(
                     client, batch, batch_items, response, target_name,
-                    lambda v: _key(company["gstin"], v, batch.company_scope_id or scope_id),
+                    lambda v: _mapping_key(batch, target_name, _key(company["gstin"], v, batch.company_scope_id or scope_id)),
                     invoices_by_id, batch_results,
                     note=(f"Tally's batch response was not a clean count (created={response.created} altered={response.altered} "
                           f"errors={response.errors} ignored={response.ignored} exceptions={response.exceptions}); "
@@ -4699,7 +4712,7 @@ def import_batch(batch, client=None, progress_callback=None, should_pause_callba
             stage("Confirming the vouchers in Tally", len(batch_results), len(clean_batch_candidates), batch_results)
             _persist_confirmed_batch(
                 client, batch, batch_items, response, target_name,
-                lambda v: _key(company["gstin"], v, batch.company_scope_id or scope_id),
+                lambda v: _mapping_key(batch, target_name, _key(company["gstin"], v, batch.company_scope_id or scope_id)),
                 invoices_by_id, batch_results)
             persistence_elapsed_ms += (time.perf_counter() - persist_started) * 1000
             if progress_callback:
@@ -4786,7 +4799,7 @@ def import_batch(batch, client=None, progress_callback=None, should_pause_callba
                 continue
             if not _voucher_balance(candidate)["balanced"]:
                 continue
-            mapping = existing_mappings.get(_key(company["gstin"], candidate, batch.company_scope_id or scope_id))
+            mapping = existing_mappings.get(_mapping_key(batch, target_name, _key(company["gstin"], candidate, batch.company_scope_id or scope_id)))
             # Same rule as the per-voucher path: Tally accepted it earlier but it cannot be found -> never resent.
             # A local row with no Tally identifier and no Tally voucher never reached the books.
             if mapping and (not preflight.get("query_valid") or (
@@ -4839,7 +4852,7 @@ def import_batch(batch, client=None, progress_callback=None, should_pause_callba
                 # vouchers, so sending continues (stopping here pushed every later voucher onto the slow per-voucher path).
                 _persist_confirmed_batch(
                     client, batch, batch_items, response, target_name,
-                    lambda v: _key(company["gstin"], v, batch.company_scope_id or scope_id),
+                    lambda v: _mapping_key(batch, target_name, _key(company["gstin"], v, batch.company_scope_id or scope_id)),
                     invoices_by_id, results, note=note)
                 _stop_if_unresolved(uncertain, results, len(batch_items))
                 prepass_ids.update(v["invoice_id"] for v in batch_items)
@@ -5124,7 +5137,7 @@ def import_batch(batch, client=None, progress_callback=None, should_pause_callba
                     error_message=reason,
                 )
             continue
-        key = _key(company["gstin"], voucher, batch.company_scope_id or scope_id)
+        key = _mapping_key(batch, target_name, _key(company["gstin"], voucher, batch.company_scope_id or scope_id))
         existing = existing_mappings.get(key)
         # Step 6.4: reconcile against the vouchers the preflight actually read from
         # Tally. Tally is authoritative for both directions - a voucher present

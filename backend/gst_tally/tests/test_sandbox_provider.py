@@ -427,7 +427,7 @@ class SandboxCacheTests(TestCase):
 class DynamicTaxpayerIdentityTests(TestCase):
     def setUp(self):
         self.user = get_user_model().objects.create_user(username="dynamic-sandbox")
-        self.batch = GSTImportBatch.objects.create(file_name="batch.json", file_type="JSON", company_gstin=GSTIN)
+        self.batch = GSTImportBatch.objects.create(file_name="batch.json", file_type="JSON", company_gstin=GSTIN, uploaded_by=self.user)
         self.factory = APIRequestFactory()
 
     def test_status_uses_current_batch_company_gstin_and_is_lookup_ready_without_a_session(self):

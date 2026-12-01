@@ -69,4 +69,7 @@ class ConnectorContextMiddleware:
             batch = GSTImportBatch.objects.filter(pk=batch_id, uploaded_by=user).first()
             if not batch:
                 return JsonResponse({'detail': 'Batch not found.'}, status=404)
+            if batch.isolated_at:
+                return JsonResponse({'code': 'BATCH_ISOLATED', 'detail': 'This batch was closed because it may contain another upload. '
+                                     'Please upload your file again; vouchers already in Tally are not imported twice.'}, status=409)
             current_batch.set(batch)
