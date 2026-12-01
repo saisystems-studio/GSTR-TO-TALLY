@@ -43,7 +43,7 @@ import { chooseAnotherFile, duplicateFileNoticeFromError } from '../utils/duplic
 import { finalImportToast } from '../utils/importOutcome'
 import { licenseFailureUi } from '../utils/licenseSecurityUi'
 import { getProcessingStage, getProcessingVisualMode, PROCESSING_READY_COMPLETE_MS } from '../utils/processingAnimation'
-import { waitForMasterJob } from '../utils/masterJob'
+import { masterProgressText, waitForMasterJob } from '../utils/masterJob'
 import { buildPrepState, canStartImport, companyDetailsReadiness, confirmMastersReadiness, defaultFileFormat, detectFileFormat, fileFormatExtension, filterMastersRows, isTallyConnectionReady, mastersSummaryFromRows, normalizeCompanyVerificationResult, readyBreakdownText, searchMastersRows, shouldAutoStartImport, tallyConnectionErrorMessage, FILE_FORMATS, fileFormatAccept } from '../utils/workflowState'
 import '../styles/gst-tally.css'
 import { appPath, currentPath } from '../utils/routing.js'
@@ -555,9 +555,12 @@ export default function GstTallyImport({ user, onLogout, subscription }) {
   const confirmInFlight = useRef(false)
   // One POST starts (or attaches to) the batch's background job; after that only the read-only GET is used.
   const runMasterPreparation = async force => {
-    const started = await prepareTallyMasters(batch.id, companyName.trim(), { force })
+    const controller = new AbortController()
+    const timer = window.setTimeout(() => controller.abort(), 45000)   // starting a background job is quick
+    let started
+    try { started = await prepareTallyMasters(batch.id, companyName.trim(), { force, signal: controller.signal }) } finally { window.clearTimeout(timer) }
     const job = await waitForMasterJob(started, () => getTallyMastersStatus(batch.id), status =>
-      setPhase(status.stage ? `${status.stage}${status.total ? ` (${status.processed}/${status.total})` : ''}` : 'Starting master preparation'))
+      setPhase(masterProgressText(status)))
     return normalizeCompanyVerificationResult(job.result, companyName.trim())
   }
   const prepareMastersForDisplay = async () => {
@@ -907,6 +910,7 @@ export default function GstTallyImport({ user, onLogout, subscription }) {
       companyResult={companyResult}
       licenseResult={licenseResult}
       confirmLoading={busy === 'confirm'}
+      confirmProgress={busy === 'confirm' ? phase || 'Starting master preparation' : ''}
       confirmDone={confirmDone}
       confirmError={confirmError}
       onRetry={proceedFromPreview}
@@ -1319,7 +1323,7 @@ const ENGINE_NODES = [
 ]
 const ORBIT_SLOT_ID = { parties: 'source', fetch: 'party', connection: 'tally', masters: 'masters', license: 'license', company: 'verify' }
 
-function PartyScreen({ loading, prepState, parties, error, connectionResult, companyInfo, companyResult, licenseResult, confirmLoading, confirmDone, confirmError, onRetry, onSelectGstin, onConfirmMasters, onRetrySandboxLookup, sandboxRetryBusy }) {
+function PartyScreen({ loading, prepState, parties, error, connectionResult, companyInfo, companyResult, licenseResult, confirmLoading, confirmProgress, confirmDone, confirmError, onRetry, onSelectGstin, onConfirmMasters, onRetrySandboxLookup, sandboxRetryBusy }) {
   // Sandbox's own account-level quota block (see backend sandbox.py's
   // PROVIDER_BLOCK_CACHE_KEY) applies to every party in this batch at once --
   // reported explicitly as one batch-level field (views.py's
@@ -1416,7 +1420,7 @@ function PartyScreen({ loading, prepState, parties, error, connectionResult, com
           </div>
           <p className="engine-live-sub">{verificationComplete ? 'Tally connection, company and license are verified.' : 'Your data is being processed securely in the background.'}</p>
           <TallyEngineOrbit bare status={verificationComplete ? 'complete' : 'live'} nodes={orbitNodes} />
-          <VerificationCard prepState={prepState} connectionResult={connectionResult} companyInfo={companyInfo} companyResult={companyResult} licenseResult={licenseResult} confirmLoading={confirmLoading} confirmDone={confirmDone} confirmError={confirmError} onSelectGstin={onSelectGstin} onConfirmMasters={onConfirmMasters} onRetryLicense={onRetry} />
+          <VerificationCard prepState={prepState} connectionResult={connectionResult} companyInfo={companyInfo} companyResult={companyResult} licenseResult={licenseResult} confirmLoading={confirmLoading} confirmProgress={confirmProgress} confirmDone={confirmDone} confirmError={confirmError} onSelectGstin={onSelectGstin} onConfirmMasters={onConfirmMasters} onRetryLicense={onRetry} />
         </div>
         <CurrentOperationCard entry={activeEntry} status={operationStatus} />
       </div>

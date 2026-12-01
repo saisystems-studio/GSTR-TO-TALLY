@@ -2333,6 +2333,8 @@ def _ensure_master_rows(masters, target_name, client, progress=None):
     lookup_warnings = []
     progress = progress or (lambda *args: None)
     bulk_details, bulk_created = {}, set()
+    # Read only the kinds this batch needs: accounting-only batches hold no stock items or units.
+    object_types = ["Ledger", *(t for t in ("Stock Item", "Unit") if any(m["master_type"] == t for m in masters))]
     progress("Reading existing masters", 0, len(masters))
     try:
         lookup = odbc_existing_masters(include_details=True)
@@ -2341,7 +2343,7 @@ def _ensure_master_rows(masters, target_name, client, progress=None):
     except Exception as odbc_exc:
         try:
             if _is_relay(client):
-                existing_names, existing_gstins, bulk_details = bulk_masters(client)
+                existing_names, existing_gstins, bulk_details = bulk_masters(client, object_types)
             else:
                 existing_names, existing_gstins = existing_masters(client)
             existing_master_details = {}
@@ -2370,7 +2372,7 @@ def _ensure_master_rows(masters, target_name, client, progress=None):
             if missing:
                 progress("Verifying created masters", len(missing), len(missing))
                 # The acknowledgement is not trusted: only what Tally now holds counts.
-                existing_names, existing_gstins, bulk_details = bulk_masters(client)
+                existing_names, existing_gstins, bulk_details = bulk_masters(client, object_types)
                 bulk_created = {m["name"].casefold() for m in missing if m["name"].casefold() in existing_names}
         except TallyConnectionError as exc:
             return [_master_not_attempted(m, exc) for m in masters], [str(exc)]

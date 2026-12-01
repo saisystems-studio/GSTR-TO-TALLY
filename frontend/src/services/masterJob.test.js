@@ -20,3 +20,7 @@ test('a lost connection and an interruption surface their reason', async () => {
 test('never follows a different job', async () => {
   await expect(waitForMasterJob(running, async () => ({ job_id: 'b', status: 'COMPLETED' }), noop, fast)).rejects.toThrow('replaced')
 })
+
+test('a status request that never answers ends with an error, not endless loading', async () => {
+  await expect(waitForMasterJob(running, () => new Promise(noop), noop, { ...fast, pollTimeoutMs: 5 })).rejects.toThrow('not reporting')
+})

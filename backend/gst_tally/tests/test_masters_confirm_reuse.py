@@ -135,21 +135,21 @@ class BulkMasterTests(ConnectorTests):
         self.assertEqual([len(w) for w in tally.writes], [25, 25])
         self.assertEqual(sorted({r["status"] for r in rows}), ["Created", "Existing"])
         self.assertEqual(sum(r["status"] == "Created" for r in rows), 50)
-        self.assertEqual(tally.reads, 6)
+        self.assertEqual(tally.reads, 2)   # one ledger read before, one after; none per master
         tally.writes.clear()
         self.assertEqual({r["status"] for r in self.ensure(tally)}, {"Existing"})
         self.assertEqual(tally.writes, [])
 
     def test_failed_lookup_creates_nothing(self):
         tally = FakeTally()
-        tally.fail_after = 1
+        tally.fail_after = 0
         rows = self.ensure(tally)
         self.assertEqual(tally.writes, [])
         self.assertTrue(all(r["transport_failed"] for r in rows))
 
     def test_connection_loss_while_creating_stops_immediately(self):
         tally = FakeTally()
-        tally.fail_after = 4   # three reads, first chunk, then Tally stops answering
+        tally.fail_after = 2   # one read, first chunk, then Tally stops answering
         rows = self.ensure(tally)
         self.assertEqual(len(tally.writes), 1)
         self.assertTrue(all(r["status"] == "Failed" for r in rows))
