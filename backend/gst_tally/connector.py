@@ -70,6 +70,31 @@ def find_agent(user, device_fingerprint):
         device__status=LicensedDevice.ACTIVE).order_by('-last_seen_at').first()
 
 
+def verify_for_batch(user, device_fingerprint, batch=None):
+    """Single authoritative, fresh Connector verification used by Step 3, the
+    connection endpoint and the Step 6 import start. Returns (agent_or_None,
+    snapshot, reason_code). Same freshness rule (online()) and same readiness
+    rule (verified()) everywhere; the batch GSTIN is compared normalised."""
+    agent = find_agent(user, device_fingerprint)
+    if agent is not None:
+        agent.refresh_from_db()
+    snap = snapshot(agent)
+    if not agent:
+        return None, snap, 'CONNECTOR_NOT_FOUND'
+    if not online(agent):
+        return None, snap, 'CONNECTOR_OFFLINE'
+    if not agent.tally_reachable:
+        return None, snap, 'TALLY_NOT_RUNNING'
+    if not verified(agent):
+        return None, snap, 'COMPANY_VERIFICATION_REQUIRED'
+    if batch is not None:
+        want = str(batch.company_gstin or '').strip().upper()
+        have = str(agent.detected_company_gstin or '').strip().upper()
+        if want and want != have:
+            return None, snap, 'WRONG_COMPANY_OPEN'
+    return agent, snap, ''
+
+
 def snapshot(agent):
     connected = online(agent)
     reachable = bool(connected and agent.tally_reachable)
