@@ -38,6 +38,11 @@ Source: "release.json"; DestDir: "{app}"; Flags: ignoreversion
 [Registry]
 ; Selected installation path, removed on uninstall.
 Root: HKLM; Subkey: "Software\GSTR2TallyConnector"; ValueType: string; ValueName: "InstallPath"; ValueData: "{app}"; Flags: uninsdeletekey
+; Lets the website's Start Connector button start an installed but stopped Connector. The link carries no data: the
+; command line takes no argument from it, and the named mutex keeps one instance.
+Root: HKLM; Subkey: "Software\Classes\gstr2tally-connector"; ValueType: string; ValueData: "URL:GSTR2Tally Connector"; Flags: uninsdeletekey
+Root: HKLM; Subkey: "Software\Classes\gstr2tally-connector"; ValueType: string; ValueName: "URL Protocol"; ValueData: ""
+Root: HKLM; Subkey: "Software\Classes\gstr2tally-connector\shell\open\command"; ValueType: string; ValueData: """{app}\{#MyAppExeName}"""
 
 [Icons]
 ; Auto-start for EVERY Windows user at sign-in. An admin install (possibly by a different administrator account than

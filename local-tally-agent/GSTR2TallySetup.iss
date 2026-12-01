@@ -38,6 +38,13 @@ Source: "release.json"; DestDir: "{app}"; Flags: ignoreversion
 Source: "release.json"; DestDir: "{app}\Connector"; Flags: ignoreversion
 Source: "desktop-ui\*"; DestDir: "{app}\ui"; Flags: recursesubdirs ignoreversion
 
+[Registry]
+; Lets the website's Start Connector button start an installed but stopped Connector. The link carries no data: the
+; command line takes no argument from it, and the named mutex keeps one instance.
+Root: HKLM; Subkey: "Software\Classes\gstr2tally-connector"; ValueType: string; ValueData: "URL:GSTR2Tally Connector"; Flags: uninsdeletekey
+Root: HKLM; Subkey: "Software\Classes\gstr2tally-connector"; ValueType: string; ValueName: "URL Protocol"; ValueData: ""
+Root: HKLM; Subkey: "Software\Classes\gstr2tally-connector\shell\open\command"; ValueType: string; ValueData: """{app}\Connector\{#ConnectorExe}"""
+
 [Icons]
 Name: "{autodesktop}\GSTR2Tally"; Filename: "{app}\{#DesktopExe}"
 Name: "{autoprograms}\GSTR2Tally\GSTR2Tally"; Filename: "{app}\{#DesktopExe}"

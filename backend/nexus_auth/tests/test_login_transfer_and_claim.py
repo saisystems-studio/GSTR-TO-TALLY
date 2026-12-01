@@ -73,8 +73,8 @@ class NexusClaimTests(APITestCase):
         NexusLink.objects.filter(pk=self.link.pk).update(revoked_reason="device_replaced")  # old laptop loses access at once
         self.assertFalse(license_allowed(lic))
 
-    def test_serial_mismatch_unauthorised_or_bad_gstin_never_pairs(self):
-        self.assertEqual(self.claim(serial="111111111").status_code, 202)
+    def test_missing_serial_unauthorised_or_bad_gstin_never_pairs(self):
+        self.assertEqual(self.claim(serial="").status_code, 202)
         self.assertEqual(self.claim(gstin="BAD").status_code, 202)
         NexusLink.objects.filter(pk=self.link.pk).update(license={**LIC, "authorized": False, "state": "expired"})
         self.assertEqual(self.claim().status_code, 202)
