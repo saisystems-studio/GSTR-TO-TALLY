@@ -33,7 +33,7 @@ CONFIG_PATH = APP_DIR / 'credentials.dat'
 TALLY_URL = 'http://127.0.0.1:9000'
 API_PREFIX = '/api/gst-tally/local-agent/'
 HEALTH_PORT = 47831
-CONNECTOR_VERSION = '1.2.2'
+CONNECTOR_VERSION = '1.2.3'
 PROTOCOL_VERSION = 2   # /health exposes version, protocol and server.origin from this level
 class HealthState(TypedDict):
     paired: bool
@@ -576,7 +576,14 @@ def run(origin):
                 token, scope = config['token'], config['scope']
                 for job_id, row in list(journal.rows.items()):
                     if not row.get('acknowledged'):
-                        api(origin, API_PREFIX+f'jobs/{job_id}/result/', journal.previous(job_id), token)
+                        try:
+                            api(origin, API_PREFIX+f'jobs/{job_id}/result/', journal.previous(job_id), token)
+                        except urllib.error.HTTPError as refused:
+                            # The server definitively refuses this result (job expired / already finalised / unknown). Retrying it on
+                            # every poll would wedge the queue behind it; the backend reconciles writes by Tally read-back.
+                            if refused.code not in (403, 404, 409, 410):
+                                raise
+                            logging.warning('Server refused stale result for a finished job (HTTP %d); dropping it locally.', refused.code)
                         journal.acknowledged(job_id)
                 if not hb_started:
                     threading.Thread(target=heartbeat_loop, args=(origin, config), daemon=True).start()
