@@ -34,6 +34,8 @@ class ConnectorTests(TestCase):
             'company_gstin': self.license.licensed_gstin, 'tally_serial': '123456', **changes}, format='json')
 
     def test_wrong_company_is_connected_but_not_verified(self):
+        from gst_tally.models import ProductLicense
+        ProductLicense.objects.all().update(company_restricted=True)
         self.heartbeat(company_gstin='27AAPFU0939F1ZV')
         result = self.client.get('/api/gst-tally/local-agent/status/', HTTP_X_DEVICE_ID='browser-one').json()
         self.assertTrue(result['tally_reachable'])
