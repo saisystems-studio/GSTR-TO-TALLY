@@ -42,6 +42,11 @@ for app in APPS:   # templates or other package data, when an app has them
 
 a = Analysis([str(ROOT / "src" / "desktop_backend.py")], pathex=[str(STAGE), str(ROOT / "src")], datas=datas, hiddenimports=sorted(set(hidden)),
              excludes=["tkinter", "pytest", "IPython", "psycopg2", "MySQLdb", "oracledb", "cx_Oracle", "webview", "pythonnet", "clr"], noarchive=False)
+
+# Translation files and browsable admin pages are never used here (API only, English); thousands of small files slow the installation.
+import re as _re
+_drop = _re.compile(r"(^|/)locale/(?!en/|__init__)[^/]+/|^django/contrib/(admin|admindocs|gis)/(static|templates)/|^rest_framework/static/")
+a.datas = [d for d in a.datas if not _drop.search(d[0].replace("\\", "/"))]
 pyz = PYZ(a.pure)
 exe = EXE(pyz, a.scripts, [], exclude_binaries=True, name="GSTR2TallyBackend", console=False, icon=str(ROOT / "assets" / "app.ico"), upx=False,
           version=str(ROOT / "build" / "version_backend.txt"))

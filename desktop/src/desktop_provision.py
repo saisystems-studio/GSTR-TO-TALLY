@@ -33,6 +33,10 @@ class ProvisionError(Exception):
         self.code = code
 
 
+class PrerequisitesNeeded(Exception):
+    """A Microsoft component is missing and its installer is not unpacked yet; Setup unpacks them and runs this again."""
+
+
 def run(args, timeout=3600):
     log.info("Running: %s", subprocess.list2cmdline(args))
     result = subprocess.run(args, capture_output=True, timeout=timeout, creationflags=common.NO_WINDOW, stdin=subprocess.DEVNULL)
@@ -67,7 +71,7 @@ def ensure_driver(prereq):
     reboot = False
     redist, msi = prereq / "vc_redist.x64.exe", prereq / "msodbcsql.msi"
     if not msi.is_file():
-        raise ProvisionError("odbc_missing", "The database driver is missing from the installation package.")
+        raise PrerequisitesNeeded("ODBC driver")
     if redist.is_file():
         code, _ = run([str(redist), "/install", "/quiet", "/norestart"])
         reboot |= code in REBOOT_CODES
@@ -184,7 +188,7 @@ def summary_reason():
 def install_sql(prereq, work):
     media_exe = prereq / "SQLEXPR_x64_ENU.exe"
     if not media_exe.is_file():
-        raise ProvisionError("sql_missing", "SQL Server Express is missing from the installation package.")
+        raise PrerequisitesNeeded("SQL Server Express")
     if shutil.disk_usage(os.environ["SystemDrive"] + "\\").free < 6 * 1024 ** 3:
         raise ProvisionError("disk_space", "SQL Server Express needs 6 GB of free space on the Windows drive. Free some space and run Setup again.")
     media = work / "sqlmedia"
@@ -448,6 +452,9 @@ def main(prereq, result_file):
     try:
         reboot = provision(Path(prereq), data_dir, Path(os.environ.get("TEMP", str(data_dir))) / "gstr2tally-setup")
         result, code = {"ok": True, "reboot": reboot, "message": ""}, 3010 if reboot else 0
+    except PrerequisitesNeeded as exc:
+        log.info("Needed on this PC: %s.", exc)
+        result, code = {"ok": False, "code": "prerequisites", "message": "A required component is missing from the installation package."}, 30
     except ProvisionError as exc:
         log.error("%s: %s", exc.code, exc)
         result, code = {"ok": False, "code": exc.code, "message": str(exc)}, 20

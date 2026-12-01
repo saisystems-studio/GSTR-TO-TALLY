@@ -67,7 +67,7 @@ def other_launchers():
 
 # --- backend service -------------------------------------------------------------------------------------------------------------
 def backend_health():
-    body = common.get_json(common.ORIGIN + "/__desktop/health", timeout=2)
+    body = common.get_json(common.ORIGIN + "/__desktop/health", timeout=0.4)   # Windows needs 2 s to refuse a closed loopback port
     return body if body and body.get("app") == "GSTR2TallyDesktopBackend" else None
 
 
@@ -81,8 +81,6 @@ def start_backend():
     """'' or an understandable problem. The signed-in user may start this one service (set by Setup); no administrator prompt."""
     import pywintypes
     import win32service
-    if backend_health():
-        return ""
     try:
         handle = open_service(win32service.SERVICE_START | win32service.SERVICE_QUERY_STATUS)
     except pywintypes.error as exc:
@@ -105,6 +103,13 @@ def start_backend():
     return ""
 
 
+def start_early():
+    try:
+        start_backend()
+    except Exception:   # noqa: BLE001 - the window reports the problem
+        log.exception("Early start failed.")
+
+
 def wait_backend(show):
     deadline, shown = time.monotonic() + START_TIMEOUT, ""
     while time.monotonic() < deadline:
@@ -117,7 +122,7 @@ def wait_backend(show):
             show(message)
         if "Setup again" in message:
             return message
-        time.sleep(0.5)
+        time.sleep(0.1)
     return f"GSTR2Tally did not start in time. {shown}"
 
 
@@ -141,7 +146,7 @@ def active_jobs():
 
 # --- Connector --------------------------------------------------------------------------------------------------------------------
 def connector_health():
-    body = common.get_json(common.CONNECTOR_HEALTH, timeout=2)
+    body = common.get_json(common.CONNECTOR_HEALTH, timeout=1)
     return body if body and body.get("app") == "GSTR2TallyConnector" and ((body.get("server") or {}).get("origin") == common.ORIGIN) else None
 
 
@@ -305,6 +310,7 @@ def main():
         focus_existing()
         return 0
     supervisor = ConnectorSupervisor()
+    threading.Thread(target=start_early, daemon=True).start()   # the service starts while the window is being created
     try:
         if webview2_present() and "--browser" not in sys.argv:
             try:

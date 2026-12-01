@@ -35,12 +35,14 @@ WizardStyle=modern
 CloseApplications=no
 SetupLogging=yes
 SetupMutex=GSTR2TallyDesktopSetup
+; A half-replaced program would not start: once the files are being installed, Setup runs to its end.
+AllowCancelDuringInstall=no
 
 [Files]
-; Prerequisites are already compressed and only unpacked to the temporary folder.
-Source: "prereq\vc_redist.x64.exe"; DestDir: "{tmp}\prereq"; Flags: deleteafterinstall nocompression
-Source: "prereq\msodbcsql.msi"; DestDir: "{tmp}\prereq"; Flags: deleteafterinstall nocompression
-Source: "prereq\SQLEXPR_x64_ENU.exe"; DestDir: "{tmp}\prereq"; Flags: deleteafterinstall nocompression; Check: SqlMayBeNeeded
+; Prerequisites stay inside Setup and are unpacked only on a PC that lacks one of them.
+Source: "prereq\vc_redist.x64.exe"; Flags: dontcopy nocompression
+Source: "prereq\msodbcsql.msi"; Flags: dontcopy nocompression
+Source: "prereq\SQLEXPR_x64_ENU.exe"; Flags: dontcopy nocompression
 Source: "stage\Backend\*"; DestDir: "{app}\Backend"; Flags: recursesubdirs createallsubdirs ignoreversion
 Source: "stage\Desktop\*"; DestDir: "{app}\Desktop"; Flags: recursesubdirs createallsubdirs ignoreversion
 Source: "stage\Connector\*"; DestDir: "{app}\Connector"; Flags: recursesubdirs createallsubdirs ignoreversion
@@ -80,23 +82,14 @@ begin
   Result := not Failed;
 end;
 
-{ The large SQL Server media is skipped only when this PC already holds the dedicated instance. Whether another instance can be
-  reused is decided by the provisioning step, which needs the media at hand when it cannot. }
-function SqlMayBeNeeded(): Boolean;
-var
-  V: String;
-begin
-  Result := not RegQueryStringValue(HKLM64, 'SOFTWARE\Microsoft\Microsoft SQL Server\Instance Names\SQL', 'GSTR2TALLY', V);
-end;
-
-{ Ends only this installation's own processes, identified by their full path. }
-procedure StopOwnProcess(ProcName, ExePath: String);
+{ Ends only this installation's own processes, identified by their folder. }
+procedure StopOwnProcesses(Dir: String);
 var
   Rc: Integer;
 begin
-  StringChangeEx(ExePath, '''', '''''', True);
+  StringChangeEx(Dir, '''', '''''', True);
   Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'), '-NoProfile -NonInteractive -WindowStyle Hidden -Command "' +
-    'Get-CimInstance Win32_Process | Where-Object { $_.Name -eq ''' + ProcName + ''' -and $_.ExecutablePath -eq ''' + ExePath + ''' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }"',
+    'Get-Process GSTR2TallyDesktop,GSTR2TallyDesktopConnector,GSTR2TallyBackend -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith(''' + Dir + '\'') } | Stop-Process -Force"',
     '', SW_HIDE, ewWaitUntilTerminated, Rc);
 end;
 
@@ -115,6 +108,7 @@ procedure StopApp(Dir: String);
 var
   Rc, I: Integer;
 begin
+  if not DirExists(Dir + '\Backend') then Exit;
   if not ServiceStopped() then
   begin
     Exec(ExpandConstant('{sys}\sc.exe'), 'stop GSTR2TallyDesktopBackend', '', SW_HIDE, ewWaitUntilTerminated, Rc);
@@ -124,9 +118,7 @@ begin
       Sleep(1000);
     end;
   end;
-  StopOwnProcess('{#DesktopExe}', Dir + '\Desktop\{#DesktopExe}');
-  StopOwnProcess('{#ConnectorExe}', Dir + '\Connector\{#ConnectorExe}');
-  StopOwnProcess('{#BackendExe}', Dir + '\Backend\{#BackendExe}');
+  StopOwnProcesses(Dir);
 end;
 
 procedure InitializeWizard();
@@ -136,6 +128,8 @@ end;
 
 procedure CurPageChanged(CurPageID: Integer);
 begin
+  { No question is left to ask: the installation starts by itself. }
+  if CurPageID = wpReady then WizardForm.NextButton.OnClick(WizardForm.NextButton);
   if CurPageID = wpInstalling then
   begin
     WizardForm.PageNameLabel.Caption := 'Installing';
@@ -154,6 +148,12 @@ begin
   Result := '';
 end;
 
+function RunProvision(ResultFile: String): Integer;
+begin
+  if not Exec(ExpandConstant('{app}\Backend\{#BackendExe}'), 'provision --prereq "' + ExpandConstant('{tmp}') + '" --result "' + ResultFile + '"',
+              ExpandConstant('{app}\Backend'), SW_HIDE, ewWaitUntilTerminated, Result) then Result := 22;
+end;
+
 procedure Provision();
 var
   Rc: Integer;
@@ -165,8 +165,14 @@ begin
   WizardForm.FilenameLabel.Caption := 'Preparing the local database. This can take several minutes.';
   WizardForm.ProgressGauge.Style := npbstMarquee;
   try
-    if not Exec(ExpandConstant('{app}\Backend\{#BackendExe}'), 'provision --prereq "' + ExpandConstant('{tmp}\prereq') + '" --result "' + ResultFile + '"',
-                ExpandConstant('{app}\Backend'), SW_HIDE, ewWaitUntilTerminated, Rc) then Rc := 22;
+    Rc := RunProvision(ResultFile);
+    if Rc = 30 then   { this PC lacks the database engine or its driver }
+    begin
+      ExtractTemporaryFile('vc_redist.x64.exe');
+      ExtractTemporaryFile('msodbcsql.msi');
+      ExtractTemporaryFile('SQLEXPR_x64_ENU.exe');
+      Rc := RunProvision(ResultFile);
+    end;
   finally
     WizardForm.ProgressGauge.Style := npbstNormal;
   end;
