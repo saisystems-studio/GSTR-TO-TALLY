@@ -152,6 +152,9 @@ export function licenseVerificationStatus(status) {
       detail: 'Check your Tally connection and try again.',
     }
   }
+  const connection = { CONNECTOR_NOT_PAIRED: 'Connector Not Paired', CONNECTOR_NOT_RUNNING: 'Connector Not Running', TALLY_NOT_RUNNING: 'TallyPrime Not Running',
+    NO_COMPANY_OPEN: 'Open a Tally Company', MULTIPLE_COMPANIES_OPEN: 'Several Companies Open', COMPANY_GSTIN_NOT_DETECTED: 'Company GSTIN Not Detected' }[code]
+  if (connection) return { label: 'Unavailable', tone: 'error', title: connection, detail: status.message || connection }
   if (code === 'LICENSE_ASSIGNED_TO_ANOTHER_ACCOUNT') {
     return {
       label: 'Blocked',

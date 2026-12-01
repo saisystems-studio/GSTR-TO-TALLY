@@ -45,7 +45,8 @@ import { finalImportToast } from '../utils/importOutcome'
 import { licenseFailureUi } from '../utils/licenseSecurityUi'
 import { getProcessingStage, getProcessingVisualMode, PROCESSING_READY_COMPLETE_MS } from '../utils/processingAnimation'
 import { relinkConnector, switchConnectorAccount } from '../utils/connectorLink'
-import { LOCAL_NETWORK_HELP, localNetworkPermission, probeTimeout } from '../utils/localNetwork'
+import { LOCAL_NETWORK_HELP, localNetworkPermission } from '../utils/localNetwork'
+import { CONNECTOR_HEALTH_URL, connectorMonitor, startConnector, useConnectorHealth } from '../utils/connectorMonitor'
 import { liveTallyText } from '../utils/liveTally'
 import { masterProgressText, waitForMasterJob } from '../utils/masterJob'
 import { buildPrepState, canStartImport, companyDetailsReadiness, confirmMastersReadiness, defaultFileFormat, detectFileFormat, fileFormatExtension, filterMastersRows, isTallyConnectionReady, mastersSummaryFromRows, normalizeCompanyVerificationResult, readyBreakdownText, searchMastersRows, shouldAutoStartImport, tallyConnectionErrorMessage, FILE_FORMATS, fileFormatAccept } from '../utils/workflowState'
@@ -965,32 +966,7 @@ export default function GstTallyImport({ user, onLogout, subscription }) {
 // in a modal when clicked.
 // Enrollment ids already auto-paired in this page session (survives remounts/StrictMode double effects).
 const PAIR_ATTEMPTED = new Set()
-const CONNECTOR_HEALTH_URL = import.meta.env.VITE_CONNECTOR_HEALTH_URL || 'http://127.0.0.1:47831/health'
-
-// Asks the Connector process itself (loopback only) whether it is running and
-// paired, so a running-but-unpaired Connector is never mistaken for a missing one.
-function useConnectorHealth() {
-  const [health, setHealth] = useState(null)
-  useEffect(() => {
-    let cancelled = false
-    let probing = false
-    const probe = async () => {
-      if (probing) return
-      probing = true
-      const controller = new AbortController()
-      const timer = window.setTimeout(() => controller.abort(), await probeTimeout())
-      try {
-        const response = await fetch(CONNECTOR_HEALTH_URL, { signal: controller.signal, cache: 'no-store' })
-        const data = response.ok ? await response.json() : null
-        if (!cancelled) setHealth(data?.app === 'GSTR2TallyConnector' ? data : null)
-      } catch { if (!cancelled) setHealth(null) } finally { window.clearTimeout(timer); probing = false }
-    }
-    probe()
-    const id = window.setInterval(probe, 5000)
-    return () => { cancelled = true; window.clearInterval(id) }
-  }, [])
-  return health
-}
+const TALLY_NOTICES = ['TallyPrime Not Running', 'Open a Tally Company']   // Connector is fine, TallyPrime needs the user
 
 // running | reconnecting | not_paired | stopped | missing
 function connectorState(status, health) {
@@ -1002,7 +978,7 @@ function connectorState(status, health) {
 
 function TallyConnectionIndicator({ status }) {
   const [open, setOpen] = useState(false)
-  const health = useConnectorHealth()
+  const [health] = useConnectorHealth()
   const state = connectorState(status, health)
   const [toastMsg, setToastMsg] = useState('')
   const [pairError, setPairError] = useState('')
@@ -1013,7 +989,8 @@ function TallyConnectionIndicator({ status }) {
   const licenseBlocked = Boolean(status && status.license_linked === false && !status.connected)
   const running = state === 'running' || state === 'reconnecting' || state === 'not_paired'
   const connected = running && pairingSaved && !licenseBlocked && health?.paired !== false   // never 'connected' while the Connector is still unpaired
-  const dotState = connected ? 'is-ready' : state === 'missing' || state === 'stopped' ? 'is-offline' : 'is-connecting'
+  const tallyNotice = connected && TALLY_NOTICES.includes(status?.status)
+  const dotState = connected ? (tallyNotice ? 'is-connecting' : 'is-ready') : state === 'missing' || state === 'stopped' ? 'is-offline' : 'is-connecting'
   const pairNow = useCallback(async enrollment => {
     setPairError('')
     try {
@@ -1055,20 +1032,20 @@ function TallyConnectionIndicator({ status }) {
   }
   // Success: show the tick briefly, toast top-right, close the popup.
   useEffect(() => {
-    if (!open || !connected) return undefined
+    if (!open || !connected || tallyNotice) return undefined   // stay open while Tally itself needs attention
     const timer = window.setTimeout(() => {
       setOpen(false)
       showToast('Connector Connected Successfully')
     }, 900)
     return () => window.clearTimeout(timer)
-  }, [open, connected])
+  }, [open, connected, tallyNotice])
   useEffect(() => {
     if (!open) return undefined
     const onKey = event => { if (event.key === 'Escape') setOpen(false) }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [open])
-  const refresh = () => getConnectorStatus().catch(() => {})
+  const refresh = () => { connectorMonitor.refresh({ fast: true }); return getConnectorStatus().catch(() => {}) }
   const [pairStartedAt, setPairStartedAt] = useState(() => Date.now())
   const [now, setNow] = useState(() => Date.now())
   const [offline, setOffline] = useState(false)
@@ -1124,21 +1101,25 @@ function ConnectorStatusPanel({ status, state, health, connected, licenseBlocked
     return <section className="connector-required-card connector-success" role="status" aria-live="polite">
       <span className="connector-success-tick" aria-hidden="true">✓</span>
       <strong>Connector Connected Successfully</strong>
+      {TALLY_NOTICES.includes(status?.status) && <p role="alert">{status.status}</p>}
     </section>
   }
   if (state === 'missing') {
     return <section className="connector-required-card" role="status" aria-live="polite">
-      <strong>Connector Not Detected</strong>
+      <strong>Connector Not Running</strong>
       {permissionHelp && <p role="alert">{permissionHelp}</p>}
-      <p>{downloadStarted ? 'Open the downloaded setup and click Install. This page detects it automatically.' : 'Install the GSTR2Tally Connector to link TallyPrime.'}</p>
+      <p>{downloadStarted ? 'Open the downloaded setup and click Install. This page detects it automatically.' : 'Already installed on this PC? Start it. Otherwise download and install the GSTR2Tally Connector.'}</p>
+      {button('Start Connector', startConnector)}
       <a className="connector-download-button" href={downloadUrl} download onClick={() => setDownloadStarted(true)}>Download Connector</a>
     </section>
   }
   if (state === 'stopped') {
     return <section className="connector-required-card" role="status" aria-live="polite">
-      <strong>Connector Installed – Not Running</strong>
-      <p>Start GSTR2Tally Connector from the Windows Start Menu. This page reconnects automatically.</p>
+      <strong>Connector Not Running</strong>
+      <p>The Connector paired with this browser is not reporting. Start it here or from the Windows Start Menu; this page reconnects automatically.</p>
+      {button('Start Connector', startConnector)}
       {button('Reconnect', onRetry)}
+      <a className="connector-download-button" href={downloadUrl} download>Download Connector</a>
     </section>
   }
   if (licenseBlocked) {

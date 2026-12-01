@@ -34,7 +34,7 @@ CONFIG_PATH = APP_DIR / 'credentials.dat'
 TALLY_URL = 'http://127.0.0.1:9000'
 API_PREFIX = '/api/gst-tally/local-agent/'
 HEALTH_PORT = 47831
-CONNECTOR_VERSION = '1.3.2'
+CONNECTOR_VERSION = '1.3.3'
 PROTOCOL_VERSION = 2   # /health exposes version, protocol and server.origin from this level
 class HealthState(TypedDict):
     paired: bool
@@ -168,13 +168,14 @@ def refresh_license(force=False):
     LICENSE_CACHE.update(full=full, public={**public_license(full), 'stale': False}, at=now, serial=tally['serial'], reachable=True)
 
 
-def watch_tally(interval=10):
+def watch_tally(interval=10, max_age=8):
     """Keeps the health endpoint's real Tally state fresh, independent of whether the web server is reachable."""
     def loop():
         while True:
             try:
                 refresh_license()
-                read_tally_identity()   # records the real reachable/serial result in HEALTH['tally']
+                if time.monotonic() - IDENTITY['at'] > max_age:   # the paired heartbeat already reads every few seconds
+                    read_tally_identity()   # records the real reachable/serial result in HEALTH['tally']
             except Exception:
                 logging.info('Tally watcher read failed; will retry.')
             time.sleep(interval)
@@ -195,7 +196,13 @@ def start_health_server():
                 delay = min(delay * 2, 10)
                 continue
             logging.info('Health endpoint listening on 127.0.0.1:%d', HEALTH_PORT)
-            server.serve_forever()
+            delay = 0.5
+            try:
+                server.serve_forever()
+            except Exception as exc:   # never leave the Connector running with its health port refusing connections
+                logging.error('Health endpoint stopped (%s); restarting.', type(exc).__name__)
+            finally:
+                server.server_close()
     threading.Thread(target=bind, daemon=True).start()
 
 
@@ -393,14 +400,41 @@ def read_company_gstins_via_json(company_name, state=''):
             try:
                 for row in _tally_json_object(company_name, 'TaxUnit', unit):
                     found.extend(g for g in _json_gstins(_json_value(row.get('gstregnumber')) or row) if g not in found)
+            except TallyBusy:
+                raise
             except (OSError, ValueError, TypeError, urllib.error.URLError):
                 continue
+    except TallyBusy:
+        raise   # not an answer from Tally: the caller keeps the last real reading
     except (OSError, ValueError, TypeError, urllib.error.URLError):
         logging.info('Company GST registration (JSON) is unavailable.')
     return list(dict.fromkeys(found))
 
 
+IDENTITY_LOCK = threading.RLock()   # the watcher, the heartbeat and enrolment never interleave their reads
+IDENTITY: dict[str, Any] = {'values': {}, 'at': float('-inf')}   # last complete reading per expected GSTIN, and when Tally was last read
+IDENTITY_KEEP_SECONDS = 240   # a Tally job (bounded at 150 s) may hold the single Tally slot this long
+
+
 def read_tally_identity(expected_gstin='', wait=False):
+    """What TallyPrime on this PC reports now. While a job holds the single Tally slot nothing was asked, so the last real
+    reading is kept: 'busy' used to be reported as 'not running' or as a missing serial. A write (wait=True) never uses it."""
+    with IDENTITY_LOCK:
+        previous = HEALTH['tally']
+        try:
+            result = _read_tally_identity(expected_gstin, wait)
+        except TallyBusy:
+            HEALTH['tally'] = previous
+            kept, at = IDENTITY['values'].get(expected_gstin, (None, 0.0))
+            if not wait and kept and time.monotonic() - at < IDENTITY_KEEP_SECONDS:
+                return dict(kept)
+            return {'tally_reachable': bool(previous and previous.get('reachable')), 'company_name': '', 'company_gstin': '', 'tally_serial': ''}
+        IDENTITY['at'] = time.monotonic()
+        IDENTITY['values'][expected_gstin] = (dict(result), IDENTITY['at'])
+        return result
+
+
+def _read_tally_identity(expected_gstin, wait):
     result: dict[str, Any] = {'tally_reachable': False, 'company_name': '', 'company_gstin': '', 'tally_serial': ''}
     try:
         raw = tally_post(build_company_query_xml(), timeout=20 if wait else 8, wait_for_slot=wait)
@@ -437,6 +471,8 @@ def read_tally_identity(expected_gstin='', wait=False):
                 financial_year_from=(company.findtext('FINANCIALYEARFROM') or '').strip(),
                 financial_year_to=(company.findtext('FINANCIALYEARTO') or '').strip(),
                 books_from=(company.findtext('BOOKSFROM') or '').strip())
+    except TallyBusy:
+        raise
     except (OSError, ValueError, urllib.error.URLError, ET.ParseError):
         logging.info('Tally company identity is unavailable or incomplete.')
     # License discovery must work even with no usable company response.
@@ -444,6 +480,8 @@ def read_tally_identity(expected_gstin='', wait=False):
         serial = ET.fromstring(tally_post(build_license_query_xml(), timeout=20 if wait else 8, wait_for_slot=wait))
         if serial.findtext('.//HEADER/STATUS') == '1':
             result['tally_serial'] = (serial.findtext('.//DATA/RESULT') or serial.findtext('.//RESULT') or '').strip()
+    except TallyBusy:
+        raise
     except (OSError, ValueError, urllib.error.URLError, ET.ParseError):
         logging.info('Tally identity is unavailable or incomplete.')
     HEALTH['tally'] = {'reachable': bool(result.get('tally_reachable')), 'serial': str(result.get('tally_serial') or ''),
@@ -503,11 +541,12 @@ def public_license(details):
 
 def validate_job(job, scope, identity):
     job_scope = job.get('scope') or {}
-    # The licence/device/installation scope must match exactly; the company GSTIN is per job (serial-based licences cover
-    # several companies) and is validated below against the company actually open in Tally.
-    if {k: v for k, v in job_scope.items() if k != 'company_gstin'} != {k: v for k, v in scope.items() if k != 'company_gstin'}:
+    # The installation, user and device must match exactly. The company GSTIN and the Tally serial are per job: the server
+    # sends what it verified for THIS PC, and both are checked below against the TallyPrime really open now.
+    live = ('company_gstin', 'tally_serial')
+    if {k: v for k, v in job_scope.items() if k not in live} != {k: v for k, v in scope.items() if k not in live}:
         raise ValueError('Job belongs to another installation, user or device.')
-    scope = {**scope, 'company_gstin': job_scope.get('company_gstin') or scope.get('company_gstin')}
+    scope = {**scope, **{k: job_scope.get(k) or scope.get(k) for k in live}}
     uuid.UUID(job['job_id'])
     expires = datetime.fromisoformat(job['expires_at'])
     if expires.tzinfo is None or expires <= datetime.now(timezone.utc):
@@ -614,8 +653,6 @@ def heartbeat_loop(origin, config):
                     busy, identity = HB['busy'], HB['identity']
                 if not busy or identity is None:
                     identity = read_tally_identity(scope['company_gstin'])
-                    if not identity.get('tally_reachable') and TALLY_LOCK.locked() and HB['identity']:
-                        identity = HB['identity']   # a job holds the single Tally slot: not an outage, keep the last real identity
                     if identity.get('tally_serial') and time.time() - LICENSE_META_CACHE.get('at', 0) > 60:
                         LICENSE_META_CACHE.update(at=time.time(), meta=read_license_meta())
                     with HB['lock']:
@@ -655,8 +692,26 @@ def start_new_pairing(config, reason):
     logging.info('%s; waiting for a new pairing.', reason)
 
 
+def load_config() -> dict[str, Any]:
+    """Saved pairing. A file this Windows user can no longer decrypt (profile copied, password reset by an administrator,
+    damaged) is set aside so the Connector offers a fresh pairing instead of failing forever."""
+    if CONFIG_PATH.exists():
+        try:
+            data = CONFIG_PATH.read_bytes()   # a locked file raises here: retried later, never replaced
+            config = json.loads(unprotect(data))
+            if isinstance(config, dict) and config.get('installation_id'):
+                return config
+        except PermissionError:
+            raise
+        except (OSError, ValueError):
+            pass
+        os.replace(CONFIG_PATH, CONFIG_PATH.with_name(f'credentials.unreadable-{int(time.time())}.bak'))
+        logging.error('Saved pairing is unreadable; it was set aside and a new pairing is offered.')
+    return {'installation_id': str(uuid.uuid4())}
+
+
 def run(origin):
-    config: dict[str, Any] = json.loads(unprotect(CONFIG_PATH.read_bytes())) if CONFIG_PATH.exists() else {'installation_id': str(uuid.uuid4())}
+    config = load_config()
     save_private(CONFIG_PATH, config)
     journal = Journal(APP_DIR/'execution-journal.dat')
     failures = 0

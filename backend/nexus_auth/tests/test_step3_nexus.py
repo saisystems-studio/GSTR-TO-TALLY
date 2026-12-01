@@ -60,18 +60,32 @@ class NexusStep3Tests(APITestCase):
         before = self.snapshot()
         result = self.check("old-laptop")
         self.assertTrue(result["ready"], result["errors"])
-        self.assertEqual(result["tally_license"], {"registered_serial": SERIAL, "detected_serial": SERIAL, "match": True})
+        self.assertEqual(result["tally_license"], {"registered_serial": "", "detected_serial": SERIAL, "match": True})
         self.assertEqual(result["license_source"], "nexus")
         self.assertNotIn("LICENSE_ASSIGNED_TO_ANOTHER_ACCOUNT", [e["code"] for e in result["errors"]])
         self.assertEqual(self.snapshot(), before)  # no local license created, moved or re-authorized
         self.legacy_license.refresh_from_db()
         self.assertEqual(self.legacy_license.customer_id, self.legacy.id)
 
-    def test_wrong_tally_serial_is_blocked(self):
+    def test_any_real_tally_serial_is_accepted_and_reported(self):
         self.login(OLD)
-        result = self.check("old-laptop", serial="111111111")
+        for serial in ("111111111", "222222222"):
+            result = self.check("old-laptop", serial=serial)
+            self.assertTrue(result["ready"], result["errors"])
+            self.assertEqual(result["detected_tally_serial"], serial)
+            self.assertEqual(result["nexus_user_id"], SERIAL)   # the product licence id is a different thing
+
+    def test_missing_tally_serial_is_never_faked(self):
+        self.login(OLD)
+        result = self.check("old-laptop", serial="")
         self.assertFalse(result["ready"])
-        self.assertIn("TALLY_SERIAL_MISMATCH", [e["code"] for e in result["errors"]])
+        self.assertEqual([e["code"] for e in result["errors"]], ["TALLY_LICENSE_DATA_UNAVAILABLE"])
+
+    def test_gstin_mismatch_names_both_gstins(self):
+        self.login(OLD)
+        error = self.check("old-laptop", gstin="29AAAAA0000A1Z5")["errors"][0]
+        self.assertIn(GSTIN, error["message"])
+        self.assertIn("29AAAAA0000A1Z5", error["message"])
 
     def test_wrong_company_is_blocked(self):
         self.login(OLD)
