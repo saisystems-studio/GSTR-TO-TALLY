@@ -33,7 +33,7 @@ CONFIG_PATH = APP_DIR / 'credentials.dat'
 TALLY_URL = 'http://127.0.0.1:9000'
 API_PREFIX = '/api/gst-tally/local-agent/'
 HEALTH_PORT = 47831
-CONNECTOR_VERSION = '1.1.0'
+CONNECTOR_VERSION = '1.2.0'
 PROTOCOL_VERSION = 2   # /health exposes version, protocol and server.origin from this level
 class HealthState(TypedDict):
     paired: bool
