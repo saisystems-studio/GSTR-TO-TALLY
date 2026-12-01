@@ -177,18 +177,38 @@ class EnrollView(PublicConnectorView):
         return Response({'enrollment_id': str(row.enrollment_id)}, status=201)
 
 
-def serial_authorized(user, serial):
-    """May this account use the PC whose TallyPrime reports ``serial``? A Nexus account may use any real serial."""
+DEVICE_TRANSFER_TEXT = ('Your Nexus license is not authorised on this device. Sign in again on this PC and confirm the device '
+                        'transfer, or use Activate User, then retry.')
+
+
+def nexus_device_allowed(user, device_id):
+    """Nexus accounts need Nexus's authorisation for this exact device; another device of the account is never enough, and an
+    unidentified device never passes. Accounts without Nexus links follow their local ProductLicense rules."""
+    if not user.nexus_links.exists():
+        return True
+    return bool(device_id) and nexus_authorized(user, device_id)
+
+
+def device_refusal(user, device_id):
+    return None if nexus_device_allowed(user, device_id) else Response(
+        {'code': 'DEVICE_NOT_AUTHORIZED', 'reason_code': 'DEVICE_TRANSFER_REQUIRED', 'detail': DEVICE_TRANSFER_TEXT}, status=403)
+
+
+def serial_authorized(user, serial, device_id=''):
+    """May this account use the PC whose TallyPrime reports ``serial``? A Nexus account may use any real serial, but only on
+    a device Nexus authorises; its mirror licence rows never stand in for that."""
     if not (user and serial):
         return False
-    return nexus_authorized(user) or any(
+    if user.nexus_links.exists():
+        return nexus_device_allowed(user, device_id)
+    return any(
         license_allowed(row) for row in ProductLicense.objects.filter(customer=user, licensed_tally_serial=serial))
 
 
 PAIRING_ABANDONED_SECONDS = 900
 
 
-def pending_takeover_refusal(row, user):
+def pending_takeover_refusal(row, user, device_id):
     """'' when ``user`` may take over a pairing that was started but never completed (nothing was linked, no device exists):
     the account must be authorised for the very Tally serial this Connector reports now, and the present holder must be
     another browser of the same account, not authorised for that serial, or idle for 15 minutes. Otherwise the reason."""
@@ -196,9 +216,9 @@ def pending_takeover_refusal(row, user):
     found = ConnectorDiscovery.objects.filter(enrollment=row, tally_reachable=True, last_seen_at__gt=timezone.now() - timedelta(minutes=2)).first()
     if not (found and found.serial):
         return 'TALLY_SERIAL_UNAVAILABLE'
-    if not serial_authorized(user, found.serial):
+    if not serial_authorized(user, found.serial, device_id):
         return 'ACCOUNT_NOT_AUTHORIZED'
-    if row.owner_id == user.pk or not serial_authorized(row.owner, found.serial):
+    if row.owner_id == user.pk or not serial_authorized(row.owner, found.serial, row.browser_device):
         return ''
     return 'PAIRING_IN_PROGRESS' if cache.get(f'pair-bound:{row.enrollment_id}') else ''
 
@@ -223,17 +243,18 @@ class PairView(APIView):
             raise ValidationError('The pairing proof does not match this Connector.')
         if row.consumed_at:
             raise ValidationError('This Connector is already paired. Reload the page to continue.')
+        refused = device_refusal(request.user, fp)   # returned, not raised: a revocation learnt from Nexus here must be kept
+        if refused is not None:
+            return refused
         if row.owner_id:
             # Idempotent retry by the SAME signed-in user on the SAME browser; anyone else is refused.
             if row.owner_id == request.user.pk and row.browser_device == fp:
                 return Response({'paired': True})
-            refusal = pending_takeover_refusal(row, request.user)
+            refusal = pending_takeover_refusal(row, request.user, fp)
             if refusal:
                 raise ValidationError({'code': 'pairing_owned_elsewhere', 'reason_code': refusal,
                                        'detail': 'This Connector is already being paired by another account or browser. '
                                                  + TAKEOVER_REFUSALS[refusal]})
-        if request.user.nexus_links.exists() and not nexus_authorized(request.user):
-            raise ValidationError('Your Nexus license is not authorised on this device. Sign in again.')
         row.owner, row.browser_device = request.user, fp
         row.save(update_fields=['owner', 'browser_device'])
         cache.set(f'pair-bound:{row.enrollment_id}', 1, PAIRING_ABANDONED_SECONDS)
@@ -274,9 +295,12 @@ class RelinkView(APIView):
         agent, challenge, refused = link_proof(request, f'relink:{request.user.pk}:{digest(fp)}')
         if refused is not None or agent is None:
             return refused
+        refused = device_refusal(request.user, fp)   # same account or account switch: this very device must be authorised
+        if refused is not None:
+            return refused
         sign = lambda purpose: link_signature(agent, purpose, challenge)
         if agent.device.license.customer_id != request.user.pk:
-            allowed = serial_authorized(request.user, agent.detected_serial)
+            allowed = serial_authorized(request.user, agent.detected_serial, fp)
             return Response({'code': 'CONNECTOR_OTHER_ACCOUNT', 'can_switch': allowed,
                              'detail': 'The Connector on this PC is paired with another account.' + (
                                  ' You can switch this PC to your account.' if allowed else
@@ -310,6 +334,11 @@ class ClaimEnrollmentView(PublicConnectorView):
             cache.delete(f'claim-reason:{row.enrollment_id}')
             return Response({'status': 'Waiting for website sign-in', 'reason_code': 'SIGN_IN_REQUIRED',
                              'message': 'Sign in to GSTR2Tally to finish pairing this Connector.'}, status=202)
+        if nexus_authorized(row.owner) and not nexus_device_allowed(row.owner, row.browser_device):
+            # Pending, not final: the same enrollment completes once Nexus has transferred the licence to this device.
+            cache.set(f'claim-reason:{row.enrollment_id}', {'code': 'DEVICE_TRANSFER_REQUIRED', 'message': DEVICE_TRANSFER_TEXT}, 600)
+            return Response({'status': 'Device Transfer Required', 'reason': DEVICE_TRANSFER_TEXT, 'message': DEVICE_TRANSFER_TEXT,
+                             'reason_code': 'DEVICE_TRANSFER_REQUIRED'}, status=202)
         claim_serial = str(request.data.get('tally_serial', '')).strip()
         claim_gstin = str(request.data.get('company_gstin', '')).strip().upper()
         license = ProductLicense.objects.select_for_update().filter(customer=row.owner,
@@ -320,7 +349,7 @@ class ClaimEnrollmentView(PublicConnectorView):
                 licensed_tally_serial=claim_serial, company_restricted=False).exclude(status=ProductLicense.REVOKED).order_by('created_at').first() if claim_serial else None
         if not license:
             license = self.nexus_mirror(row.owner, claim_serial, claim_gstin)
-        if not license or not license_allowed(license):
+        if not license or not license_allowed(license) or not nexus_device_allowed(row.owner, row.browser_device):
             # Say exactly why (never a secret): stable reason_code + human message; the Connector keeps polling.
             opened = int(request.data.get('companies_open') or 0) if str(request.data.get('companies_open') or '').isdigit() else 0
             reachable = request.data.get('tally_reachable')

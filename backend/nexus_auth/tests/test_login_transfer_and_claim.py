@@ -60,7 +60,7 @@ class NexusClaimTests(APITestCase):
                                              last_checked_at=timezone.now())  # fresh Nexus answer: no live call in these tests
         self.poll, self.token = secrets.token_urlsafe(48), secrets.token_urlsafe(48)
         self.row = ConnectorEnrollment.objects.create(installation_id=uuid.uuid4(), poll_hash=hashlib.sha256(self.poll.encode()).hexdigest(),
-            proof_hash="p", owner=self.user, expires_at=timezone.now() + timedelta(hours=1))
+            proof_hash="p", owner=self.user, browser_device="d", expires_at=timezone.now() + timedelta(hours=1))
 
     def claim(self, serial=SERIAL, gstin=GSTIN):
         return APIClient().post("/api/gst-tally/local-agent/enroll/claim/", {"enrollment_id": str(self.row.enrollment_id),
@@ -153,7 +153,7 @@ class EnrollmentAndRevalidationTests(APITestCase):
         with mock.patch("nexus_auth.client.call", side_effect=err):
             r = c.post("/api/gst-tally/local-agent/pair/", {"enrollment_id": str(row.enrollment_id), "proof": proof}, format="json",
                        HTTP_X_DEVICE_FINGERPRINT="fp")
-        self.assertEqual(r.status_code, 400)
+        self.assertEqual((r.status_code, r.json()["code"]), (403, "DEVICE_NOT_AUTHORIZED"))
         row.refresh_from_db()
         self.assertIsNone(row.owner_id)
 
