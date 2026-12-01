@@ -200,7 +200,7 @@ class LocalTallyAgentJobResultView(APIView):
 
 class BatchListView(APIView):
     def get(self, request):
-        return Response(GSTImportBatchListSerializer(GSTImportBatch.objects.order_by("-created_at")[:100], many=True).data)
+        return Response(GSTImportBatchListSerializer(GSTImportBatch.objects.filter(uploaded_by=request.user, isolated_at__isnull=True).order_by("-created_at")[:100], many=True).data)
 
 class GSTLookupView(APIView):
     def get(self, request, gstin):
@@ -310,13 +310,13 @@ class GSTLookupStatusView(APIView):
     def get(self, request):
         return Response(GSTLookupService.status())
 
-def _sandbox_batch(raw_batch_id):
+def _sandbox_batch(raw_batch_id, user):
     if raw_batch_id in (None, ""):
         return None, Response({"code": "BATCH_ID_REQUIRED", "message": "batch_id is required."}, status=400)
     text = str(raw_batch_id).strip()
     if not text.isdigit():
         return None, Response({"code": "INVALID_BATCH_ID", "message": "batch_id must be a valid integer."}, status=400)
-    batch = GSTImportBatch.objects.filter(pk=int(text)).first()
+    batch = GSTImportBatch.objects.filter(pk=int(text), uploaded_by=user, isolated_at__isnull=True).first()
     if not batch:
         return None, Response({"code": "BATCH_NOT_FOUND", "message": "Batch not found."}, status=404)
     return batch, None
@@ -324,7 +324,7 @@ def _sandbox_batch(raw_batch_id):
 class SandboxStatusView(APIView):
     def get(self, request):
         provider = SandboxGSTProvider.from_settings()
-        batch, error = _sandbox_batch(request.query_params.get("batch_id"))
+        batch, error = _sandbox_batch(request.query_params.get("batch_id"), request.user)
         if error is not None: return error
         company_gstin = normalize_gstin(batch.company_gstin)
         result = provider.safe_status(company_gstin)
@@ -342,7 +342,7 @@ class SandboxAuthenticateView(APIView):
                              "code": "SANDBOX_NOT_CONFIGURED",
                              "message": "Sandbox GST authentication is not configured.",
                              "missing": issues}, status=503)
-        batch, error = _sandbox_batch(request.data.get("batch_id"))
+        batch, error = _sandbox_batch(request.data.get("batch_id"), request.user)
         if error is not None: return error
         company_gstin = normalize_gstin(batch.company_gstin)
         if not valid_gstin(company_gstin):
@@ -384,7 +384,7 @@ class SandboxRequestOTPView(APIView):
         if issues:
             return Response({"otp_required": False, "code": "SANDBOX_NOT_CONFIGURED",
                              "message": "Sandbox GST authentication is not configured.", "missing": issues}, status=503)
-        batch, error = _sandbox_batch(request.data.get("batch_id"))
+        batch, error = _sandbox_batch(request.data.get("batch_id"), request.user)
         if error is not None: return error
         company_gstin = normalize_gstin(batch.company_gstin)
         username = str(request.data.get("username") or "").strip()
@@ -412,7 +412,7 @@ class SandboxVerifyOTPView(APIView):
         issues = provider.configuration_issues()
         if issues:
             return Response({"verified": False, "session_active": False, "code": "SANDBOX_NOT_CONFIGURED"}, status=503)
-        batch, error = _sandbox_batch(request.data.get("batch_id"))
+        batch, error = _sandbox_batch(request.data.get("batch_id"), request.user)
         if error is not None: return error
         company_gstin = normalize_gstin(batch.company_gstin)
         username = str(request.data.get("username") or "").strip()

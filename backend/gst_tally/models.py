@@ -217,6 +217,8 @@ class GSTImportBatch(models.Model):
     # Source/preview rows are operational data, not the audit trail.  The
     # registry below remains permanent and is the sole duplicate authority.
     expires_at = models.DateTimeField(null=True, blank=True, db_index=True)
+    # Set when the batch may hold another user's upload: kept for review, never continued, shown or imported again.
+    isolated_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
     class Meta:
@@ -373,11 +375,12 @@ class GSTLedgerMapping(models.Model):
     gst_party_name = models.CharField(max_length=255, blank=True)
     tally_ledger_name = models.CharField(max_length=255)
     mapping_type = models.CharField(max_length=20, default="BOTH")
+    owner_scope = models.CharField(max_length=64, blank=True, default="")   # user + Tally company; "" = before 0049
     is_active = models.BooleanField(default=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
     class Meta:
-        constraints = [models.UniqueConstraint(fields=["gstin", "mapping_type"], name="unique_gstin_mapping_type")]
+        constraints = [models.UniqueConstraint(fields=["owner_scope", "gstin", "mapping_type"], name="unique_owner_gstin_mapping")]
 
 class GSTSyncLog(models.Model):
     batch = models.ForeignKey(GSTImportBatch, related_name="sync_logs", on_delete=models.CASCADE)
@@ -391,7 +394,9 @@ class GSTSyncLog(models.Model):
 class TallyVoucherMapping(models.Model):
     batch = models.ForeignKey(GSTImportBatch, related_name="tally_vouchers", on_delete=models.CASCADE)
     invoice = models.ForeignKey(GSTInvoice, related_name="tally_vouchers", on_delete=models.CASCADE)
+    # Includes the owning user and the Tally company (tally/service.py _mapping_key): records of two users never meet.
     idempotency_key = models.CharField(max_length=64, unique=True)
+    legacy_idempotency_key = models.CharField(max_length=64, blank=True, default="")   # key before migration 0049
     source_invoice_number = models.CharField(max_length=100)
     party_gstin = models.CharField(max_length=15, blank=True)
     tally_company = models.CharField(max_length=255)

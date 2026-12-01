@@ -174,4 +174,6 @@ export async function signOut() {
   finally { clearSession() }
 }
 
-export function clearSession() { localStorage.removeItem(ACCESS_KEY); localStorage.removeItem(REFRESH_KEY) }
+const LAST_BATCH_STORAGE_KEY = 'gstTally.lastBatch'
+// The next person to sign in on this browser must never start from the previous user's batch.
+export function clearSession() { try { sessionStorage.removeItem(LAST_BATCH_STORAGE_KEY) } catch { /* storage blocked */ } localStorage.removeItem(ACCESS_KEY); localStorage.removeItem(REFRESH_KEY) }
