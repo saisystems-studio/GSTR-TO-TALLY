@@ -40,6 +40,15 @@ class OpenPeriodTests(SimpleTestCase):
         payload = service._period_payload([], {"period_from": date(2026, 4, 1), "ending_at": None})
         self.assertIsNone(payload["tally_books_to"])
 
+    def test_invoices_of_a_year_the_duplicate_check_cannot_see_are_stopped(self):
+        check = service._require_duplicate_check_coverage
+        two_years = (date(2025, 4, 1), date(2027, 3, 31))
+        check([{"invoice_date": "2026-07-10"}], *two_years)
+        check([{"invoice_date": "2025-07-10"}], date(2025, 4, 1), date(2026, 3, 31))
+        with self.assertRaises(TallyConnectionError) as ctx:
+            check([{"invoice_date": "2026-07-10"}, {"invoice_date": "2025-07-10"}], *two_years)
+        self.assertEqual(ctx.exception.code, "TALLY_DUPLICATE_CHECK_UNAVAILABLE")
+
     def test_label_follows_the_reported_period(self):
         label = lambda a, b: service._period_payload([], {"period_from": a, "ending_at": b})["tally_financial_year"]
         self.assertEqual(label(date(2025, 4, 1), date(2026, 3, 31)), "2025-26")

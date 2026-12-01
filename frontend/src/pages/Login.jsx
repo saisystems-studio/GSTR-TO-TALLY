@@ -420,6 +420,8 @@ export default function Login({ onLogin, notice }) {
                 <p className="auth-card-subtitle auth-card-subtitle-tight">Fill in your details to get started.</p>
               </div>
             </div>
+            {/* Always offered to new users on the web; the desktop build already contains the Connector. */}
+            {!import.meta.env.VITE_BACKEND_ORIGIN && <a className="connector-download-button" data-testid="download-connector" href={CONNECTOR_DOWNLOAD_URL} download onClick={() => setInstallStarted(true)}>Download Connector</a>}
             <Field label="Full Name" error={errors.full_name} icon={<UserIcon />}><input name="full_name" placeholder="Enter full name" value={register.full_name} onChange={updateRegister} autoComplete="name" /></Field>
             <Field label="Email" error={errors.email} icon={<MailIcon />}><input name="email" type="email" placeholder="Enter email address" value={register.email} onChange={updateRegister} autoComplete="email" /></Field>
             <Field label="Contact Number" error={errors.contact_number || errors.phone_number} icon={<PhoneIcon />}><input name="contact_number" inputMode="numeric" placeholder="Enter 10 digit mobile number" maxLength={10} value={register.contact_number} onChange={updateRegister} autoComplete="tel" /></Field>
@@ -430,8 +432,6 @@ export default function Login({ onLogin, notice }) {
             </Field>}
             {nexusOn && !tally.detected && <p className="auth-switch serial-actions">
               <button type="button" onClick={detectSerial} disabled={cooldown > 0}>{cooldown > 0 ? `Retry in ${cooldown}s` : 'Retry'}</button>
-              {/* Download is offered only when the Connector itself is not answering; a running Connector is never re-downloaded. */}
-              {!tally.connector_running && !import.meta.env.VITE_BACKEND_ORIGIN && <a className="serial-download" href={CONNECTOR_DOWNLOAD_URL} download onClick={() => setInstallStarted(true)}>Download &amp; Install Connector</a>}
               {!tally.connector_running && installStarted && <span className="serial-install-hint">Run the installer, then keep this page open — it will detect TallyPrime automatically.</span>}
             </p>}
             {!nexusOn && <PasswordField label="Password" name="password" value={register.password} visible={showPassword} onVisible={() => setShowPassword(value => !value)} onChange={updateRegister} error={errors.password} autoComplete="new-password" icon={<LockIcon />} />}

@@ -67,6 +67,47 @@ class RelayLifecycleTests(ConnectorTests):
         job = LocalTallyJob.objects.get()
         self.assertNotEqual(job.status, LocalTallyJob.EXPIRED)   # a write is never dropped; reconciliation decides
 
+    BUSY = "Tally request rejected or outcome uncertain (ValueError: Tally company is unavailable.); reconciliation required."
+
+    def connector(self, *outcomes):
+        """Plays the Connector: each sleep finishes the queued job with the next outcome."""
+        outcomes = list(outcomes)
+        def tick(_seconds):
+            job = LocalTallyJob.objects.filter(status=LocalTallyJob.QUEUED).first()
+            if job and outcomes:
+                error = outcomes.pop(0)
+                job.status, job.error_message, job.claimed_at = LocalTallyJob.FAILED if error else LocalTallyJob.SUCCESS, error, timezone.now()
+                job.acknowledgement = {} if error else {"raw_response": "<RESPONSE><CREATED>1</CREATED></RESPONSE>"}
+                job.save()
+            mock_sleep(0.01)
+        return mock.patch("gst_tally.tally.local_agent_transport.time.sleep", tick)
+
+    def test_write_refused_before_sending_is_offered_again_as_a_new_job(self):
+        client = self.fresh_agent()
+        with self.connector(self.BUSY, ""):
+            client.post(WRITE)
+        self.assertEqual(sorted(LocalTallyJob.objects.values_list("status", flat=True)), ["FAILED", "SUCCESS"])
+        client.post(WRITE)   # an identical resend attaches to the successful job
+        self.assertEqual(LocalTallyJob.objects.count(), 2)
+
+    def test_write_refused_every_time_is_bounded_reports_not_sent_and_a_later_retry_works(self):
+        client = self.fresh_agent()
+        with self.connector(*[self.BUSY] * 4), self.assertRaises(TallyConnectionError) as ctx:
+            client.post(WRITE)
+        self.assertEqual(ctx.exception.code, "TALLY_AGENT_WRITE_NOT_SENT")
+        self.assertIn("Tally company is unavailable", str(ctx.exception))
+        self.assertEqual(LocalTallyJob.objects.count(), 4)
+        with self.connector(""):
+            client.post(WRITE)
+
+    def test_write_that_may_have_reached_tally_is_never_offered_again(self):
+        client = self.fresh_agent()
+        for error in ("Tally request rejected or outcome uncertain (TimeoutError: timed out); reconciliation required.",):
+            with self.connector(error, ""), self.assertRaises(TallyConnectionError) as ctx:
+                client.post(WRITE)
+            self.assertEqual(ctx.exception.code, "TALLY_AGENT_JOB_FAILED")
+        self.assertEqual(LocalTallyJob.objects.count(), 1)
+
     def test_stuck_read_does_not_starve_the_next_queued_job(self):
         self.heartbeat()
         old = timezone.now() - timedelta(minutes=10)

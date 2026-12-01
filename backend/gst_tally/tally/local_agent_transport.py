@@ -15,6 +15,21 @@ from gst_tally.models import LocalTallyJob
 from .connector_protocol import is_read_operation, operation
 
 
+# The Connector re-checks the open company immediately before every write. When that check collides with its own background
+# Tally read it refuses the request with one of these reasons, always before anything is sent to Tally.
+NOT_SENT_REASONS = ("ValueError: Tally company is unavailable.", "ValueError: Registered serial and company GSTIN must both match.")
+NOT_SENT_ATTEMPTS = 4
+NOT_SENT_PAUSE_SECONDS = 2
+
+
+class RefusedBeforeSending(TallyConnectionError):
+    """The Connector refused the request before sending it to Tally."""
+
+
+def refused_before_sending(job):
+    return job.status == LocalTallyJob.FAILED and any(reason in (job.error_message or "") for reason in NOT_SENT_REASONS)
+
+
 class LocalAgentTallyClient:
     """Send a single Tally HTTP request to the assigned Windows agent.
 
@@ -31,6 +46,18 @@ class LocalAgentTallyClient:
         return self._relay(body, headers or {"Content-Type": "application/xml; charset=utf-8"})
 
     def _relay(self, body, headers):
+        """Delivers one request. A request the Connector refused before sending is offered again, each time re-checked by the
+        Connector against the company really open; a request that may have reached Tally is never offered again."""
+        for attempt in range(1, NOT_SENT_ATTEMPTS + 1):
+            try:
+                return self._deliver(body, headers)
+            except RefusedBeforeSending:
+                if attempt == NOT_SENT_ATTEMPTS:
+                    raise
+            time.sleep(NOT_SENT_PAUSE_SECONDS)
+        raise AssertionError("unreachable")
+
+    def _deliver(self, body, headers):
         operation_name = operation(body, headers)
         read = is_read_operation(operation_name)
         from gst_tally.connector import online
@@ -60,6 +87,16 @@ class LocalAgentTallyClient:
         if (cache.get(breaker) or 0) >= 2:
             raise TallyConnectionError("TALLY_AGENT_UNRESPONSIVE", "Tally is not answering the Connector (repeated read timeouts). Nothing was sent. "
                                        "Close any open Tally dialog or restart TallyPrime, then retry.")
+        if not read:
+            # A refused job never reached Tally, and the Connector answers a known job id from its journal: the same write
+            # continues under the next deterministic key, so identical resends still share one job.
+            base, refusals = key, 0
+            while True:
+                previous = LocalTallyJob.objects.filter(idempotency_key=key).first()
+                if previous is None or not refused_before_sending(previous):
+                    break
+                refusals += 1
+                key = hashlib.sha256((base + chr(10) + str(refusals)).encode()).hexdigest()
         job, created = LocalTallyJob.objects.get_or_create(
             idempotency_key=key,
             defaults={"agent": self.agent, "batch": self.batch, "payload": {"operation": operation_name, "body": body, "headers": headers},
@@ -88,6 +125,10 @@ class LocalAgentTallyClient:
                     self.last_http_status = 200
                     return raw.encode("utf-8")
                 raise TallyConnectionError("TALLY_AGENT_INVALID_ACK", "Agent returned no Tally response.")
+            if refused_before_sending(job):
+                raise RefusedBeforeSending(
+                    "TALLY_AGENT_WRITE_NOT_SENT", "The Connector could not confirm the company open in Tally, so this request was "
+                    f"not sent to Tally: {job.error_message}")
             if job.status in (LocalTallyJob.FAILED, LocalTallyJob.RETRYABLE, LocalTallyJob.EXPIRED):
                 raise TallyConnectionError("TALLY_AGENT_JOB_FAILED", job.error_message or "Local Tally agent could not complete the request.")
             time.sleep(0.3)   # 0.2s polling cost 5 DB queries/s per waiting request
