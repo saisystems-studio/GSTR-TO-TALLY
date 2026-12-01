@@ -87,6 +87,39 @@ class ConnectorSafetyTests(unittest.TestCase):
         with self.assertRaises(ValueError):                      # another device/user is never accepted
             agent.validate_job({**job, 'scope': {**job['scope'], 'user_id': 9}}, self.scope, identity)
 
+    def test_job_follows_the_serial_verified_for_this_pc_not_the_one_at_pairing(self):
+        job = {**self.job, 'scope': {**self.scope, 'tally_serial': '777777'}}   # Tally was relicensed after pairing
+        agent.validate_job(job, self.scope, {**self.identity, 'tally_serial': '777777'})
+        with self.assertRaises(ValueError):                      # the TallyPrime really open is another one
+            agent.validate_job(job, self.scope, self.identity)
+
+    def test_busy_tally_is_never_reported_as_closed_or_without_a_serial(self):
+        reading = [self._company_xml(('B', '33AFHPM6103Q1Z8')), b'<E><HEADER><STATUS>1</STATUS></HEADER><DATA><RESULT>700123456</RESULT></DATA></E>']
+        with patch.object(agent, 'tally_post', side_effect=reading):
+            first = agent.read_tally_identity()
+        for partial in ([agent.TallyBusy('x')], [reading[0], agent.TallyBusy('x')]):
+            with patch.object(agent, 'tally_post', side_effect=partial):
+                self.assertEqual(agent.read_tally_identity(), first)
+            self.assertEqual((agent.HEALTH['tally']['reachable'], agent.HEALTH['tally']['serial']), (True, '700123456'))
+        with patch.object(agent, 'tally_post', side_effect=reading):
+            agent.read_tally_identity('33AFHPM6103Q1Z8')      # a read for another purpose does not replace the kept one
+        with patch.object(agent, 'tally_post', side_effect=agent.TallyBusy('x')):
+            self.assertEqual(agent.read_tally_identity(), first)
+        with patch.object(agent, 'tally_post', side_effect=agent.TallyBusy('x')):
+            self.assertEqual(agent.read_tally_identity(wait=True)['company_gstin'], '')   # a write never relies on an old reading
+        with patch.object(agent, 'tally_post', side_effect=ConnectionRefusedError()):
+            self.assertFalse(agent.read_tally_identity()['tally_reachable'])              # really closed
+        self.assertEqual(agent.HEALTH['tally'], {**agent.HEALTH['tally'], 'reachable': False, 'serial': ''})
+
+    def test_unreadable_saved_pairing_is_set_aside_and_a_new_one_offered(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder)/'credentials.dat'
+            path.write_bytes(b'damaged')
+            with patch.object(agent, 'CONFIG_PATH', path), patch.object(agent, 'unprotect', side_effect=OSError('DPAPI')):
+                self.assertTrue(agent.load_config()['installation_id'])
+            self.assertFalse(path.exists())
+            self.assertEqual(len(list(Path(folder).glob('credentials.unreadable-*.bak'))), 1)
+
     def test_read_response_without_created_counts_is_accepted_write_is_not(self):
         report = '<ENVELOPE><COMPANY NAME="Example"/><LEDGER NAME="A"/></ENVELOPE>'
         self.assertTrue(agent.judge_tally_response(report, 'read_xml')[0])
@@ -141,6 +174,8 @@ class ConnectorSafetyTests(unittest.TestCase):
             before = len(beats); real_sleep(0.5)
             self.assertGreater(len(beats), before + 3)   # heartbeats keep flowing during the blocked job
             release.set(); job.join()
+            cfg.clear()   # the daemon loop outlives this test: stop it reading Tally in the next ones
+            real_sleep(0.2)
 
     def test_rejects_arbitrary_tdl_and_company_creation(self):
         for dangerous in ('<TDL><TDLMESSAGE><FUNCTION NAME="Run"/></TDLMESSAGE></TDL>',

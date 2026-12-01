@@ -22,18 +22,46 @@ export function step3Complete(result, local) {
   return step3Ready(result) && pairingState(result, local).ok
 }
 
+// The ten verification statuses: [label, expected, detected, passed, meaning].
 export function step3Rows(result, local) {
   const value = input => input === null || input === undefined || input === '' ? 'Not detected' : input
-  const usage = item => item?.limit == null ? 'Not configured' : `${item.used}/${item.limit} Used`
-  // `local` = what the Connector itself read from TallyPrime. It only EXPLAINS a server-side miss; it never turns a failed check into a pass.
-  const localOn = Boolean(local?.tally?.reachable)
-  const localGstin = /^[0-9A-Z]{15}$/.test(local?.tally?.gstin || '') ? local.tally.gstin : ''
-  const connected = result.tally_connected ? 'Connected' : localOn ? 'Connected locally (Connector pairing pending)' : 'Disconnected'
+  // `local` = what the Connector itself read from TallyPrime. It only EXPLAINS a server-side miss; it never turns a failed check
+  // into a pass. A live, server-verified Connector proves the process is installed and running even when this browser may not
+  // call loopback; `connector` is null when the server reads Tally without one.
+  const server = result.connector
+  const viaServer = Boolean(server?.running || result.tally_connected)
+  const running = Boolean(local || viaServer)
+  const installed = running || Boolean(server?.paired)
+  const pairing = pairingState(result, local)
+  const reachable = Boolean(server ? server.tally_reachable : result.tally_connected)
+  const companyOpen = Boolean(server ? server.company_open : result.tally_connected)
+  const waiting = local?.paired === false ? ' (read locally, pairing pending)' : ' (read locally)'
+  const tally = local?.tally
+  const localGstin = /^[0-9A-Z]{15}$/.test(tally?.gstin || '') ? tally.gstin : ''
+  const gstin = result.company?.tally_gstin || ''
+  const name = result.company?.name || ''
+  const serial = result.tally_license?.detected_serial || ''
+  const edition = result.edition || (tally?.license?.edition ? `TallyPrime ${tally.license.edition}` : '')
+  const tallyText = reachable ? 'Connected' : tally?.reachable ? `Connected${waiting}` : running && (tally || server) ? 'TallyPrime Not Running' : 'Not detected'
+  const companyText = companyOpen ? name || 'Open' : tally?.company ? `${tally.company}${waiting}`
+    : tally?.companies_open > 1 ? 'Several companies open' : reachable || tally?.reachable ? 'Open a Tally Company' : 'Not detected'
+  const gstinText = gstin ? gstin + (name ? ` (${name})` : '') : localGstin ? localGstin + waiting : 'Not detected'
+  const serialText = (serial || (tally?.serial ? tally.serial + waiting : 'Not detected')) + ((serial || tally?.serial) && edition ? ` - ${edition}` : '')
+  const limit = result.product?.limit
+  const usage = limit == null ? 'Not configured' : `${result.product.used}/${limit} Used`
+  const device = Boolean(result.device?.authorized && result.device?.limit_allowed !== false)
+  const ready = step3Complete(result, local)
   return [
-    ['Tally Connection', 'Connected', connected, result.tally_connected, 'Tally Connected'],
-    ['Company GSTIN', value(result.company?.source_gstin), result.company?.tally_gstin ? result.company.tally_gstin : localGstin ? `${localGstin} (read locally${local.tally.company ? ': ' + local.tally.company : ''})` : value(''), result.company?.gstin_match, 'Correct Company Opened — Company GSTIN Verified'],
-    ['Tally License', result.tally_license?.registered_serial || 'Not Configured', result.tally_license?.detected_serial ? result.tally_license.detected_serial : local?.tally?.serial ? `${local.tally.serial} (read locally)` : value(''), result.tally_license?.match, 'Registered Tally License In Use'],
-    ['Product Limit', result.product?.limit ?? 'Not Configured', usage(result.product), result.product?.allowed, 'Product Allowed'],
-    ['Connector Pairing', 'Paired', pairingState(result, local).detail, pairingState(result, local).ok, 'Connector Paired'],
+    ['Connector Installed', 'Installed', installed ? 'Installed' : 'Not detected', installed],
+    ['Connector Running', 'Running', running ? 'Running' + (local?.version ? ` (${local.version})` : '') : 'Connector Not Running', running],
+    ['Connector Paired', 'Paired', pairing.detail, pairing.ok],
+    ['TallyPrime Reachable', 'Connected', tallyText, reachable],
+    ['Company Open', 'One company open', companyText, companyOpen],
+    ['Company GSTIN Detected', value(result.company?.source_gstin), gstinText, Boolean(result.company?.gstin_match)],
+    ['Actual Tally Serial Detected', result.tally_license?.registered_serial || 'Any (read from TallyPrime)', serialText, Boolean(result.tally_license?.match)],
+    [result.license_source === 'nexus' ? 'Nexus License Valid' : 'Product License Valid', 'Active', result.license_source === 'nexus'
+      ? (result.product?.allowed ? 'Active' + (result.expiry_date ? ` until ${String(result.expiry_date).slice(0, 10)}` : '') : value(result.status)) : usage, Boolean(result.product?.allowed)],
+    ['Device Authorized', 'Authorized', device ? 'Authorized' : 'Not authorized', device],
+    ['Ready for Import', 'Ready', ready ? 'Ready' : 'Not ready', ready],
   ]
 }

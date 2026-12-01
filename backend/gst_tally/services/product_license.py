@@ -549,10 +549,44 @@ def _tally_company_connected(connection):
     return bool(connection.get("can_import") or (connection.get("company_open") and normalize_gstin(connection.get("company_gstin") or connection.get("gstin"))))
 
 
+def _connector_state(connection):
+    """What the server itself knows about this browser's Connector; None when Tally is read without one."""
+    if "connector_known" not in connection:
+        return None
+    return {"paired": bool(connection["connector_known"]), "running": bool(connection.get("connected")),
+            "tally_reachable": bool(connection.get("tally_reachable")), "company_open": bool(connection.get("company_open"))}
+
+
+def _connection_problem(connection):
+    """(code, message) for the first thing that stops Tally from being read. The Connector snapshot tells the stages apart."""
+    state = _connector_state(connection)
+    if state is None:
+        return "TALLY_NOT_CONNECTED", "Connect to Tally and open the required company."
+    if not state["paired"]:
+        return "CONNECTOR_NOT_PAIRED", "The Connector on this PC is not paired with this browser. Click Pair Connector."
+    if not state["running"]:
+        return "CONNECTOR_NOT_RUNNING", "Connector Not Running. Start the GSTR2Tally Connector on this PC, then retry."
+    if not state["tally_reachable"]:
+        return "TALLY_NOT_RUNNING", "TallyPrime Not Running. Open TallyPrime on this PC, then retry."
+    if not state["company_open"]:
+        opened = str(connection.get("companies_open", ""))
+        if opened.isdigit() and int(opened) > 1:
+            return "MULTIPLE_COMPANIES_OPEN", "Several companies are open in TallyPrime. Keep only the required company open, then retry."
+        return "NO_COMPANY_OPEN", "Open a Tally Company: TallyPrime is running but no company is open."
+    return "COMPANY_GSTIN_NOT_DETECTED", (f"No single GSTIN could be read from the open company {connection.get('company_name', '')}. "
+                                          "Check its GST registration in TallyPrime, then retry.")
+
+
+def _gstin_mismatch_message(source_gstin, current_gstin, company_name=""):
+    opened = (current_gstin + (f" ({company_name})" if company_name else "")) if current_gstin else "not detected"
+    return f"Uploaded file GSTIN: {source_gstin}. GSTIN open in TallyPrime: {opened}. Open the Tally company having GSTIN {source_gstin}."
+
+
 def _nexus_pre_import(*, connection, reading, source_gstin, user, fingerprint, device_name):
-    """Step 3 for a Nexus-linked session. Nexus is the licensing authority: the account's Tally serial
-    (its User ID), license state and device binding come from the verified Nexus link, never from a
-    local ProductLicense row. Nothing is created, transferred or modified in the local license tables,
+    """Step 3 for a Nexus-linked session. Nexus is the licensing authority: the product
+    license state and device binding come from the verified Nexus link, never from a local ProductLicense row.
+    The TallyPrime serial is whatever this PC's TallyPrime reports; it is never compared with the Nexus User ID.
+    Nothing is created, transferred or modified in the local license tables,
     so a legacy local account holding the same serial is left exactly as it is."""
     connected = _tally_company_connected(connection)
     current_gstin = normalize_gstin(connection.get("company_gstin"))
@@ -570,8 +604,7 @@ def _nexus_pre_import(*, connection, reading, source_gstin, user, fingerprint, d
             if not revalidate(link) and (link.license or {}).get("authorized"):
                 link = None  # revoked/transferred or Nexus unreachable beyond the grace: never fall back to a cached lease
     lic = (link.license if link else {}) or {}
-    registered = normalize_tally_serial(link.nexus_user_id) if link else ""
-    serial_match = bool(reading.get("license_available") and detected and registered and detected == registered)
+    serial_detected = bool(reading.get("license_available") and detected)
     licensed = bool(link and lic.get("authorized"))
     authorized = bool(link)
     errors = []
@@ -581,11 +614,11 @@ def _nexus_pre_import(*, connection, reading, source_gstin, user, fingerprint, d
             errors.append({"code": code, "message": message})
 
     if not connected:
-        fail("TALLY_NOT_CONNECTED", "Connect to Tally and open the required company.")
+        fail(*_connection_problem(connection))
     if not source_gstin:
         fail("SOURCE_COMPANY_GSTIN_MISSING", "Identify the company GSTIN from the uploaded return.")
-    elif connection.get("read_connected") and not company_match:
-        fail("COMPANY_GSTIN_MISMATCH", f"Open the Tally company having GSTIN {source_gstin}.")
+    elif connection.get("read_connected") and not company_match and (current_gstin or "connector_known" not in connection):
+        fail("COMPANY_GSTIN_MISMATCH", _gstin_mismatch_message(source_gstin, current_gstin, company_name))
     if not fingerprint or not link:
         fail("DEVICE_NOT_AUTHORIZED", "This laptop is not activated for your account. Sign out and use Activate User "
                                       "(email code + Activation Key) to activate it.")
@@ -593,32 +626,31 @@ def _nexus_pre_import(*, connection, reading, source_gstin, user, fingerprint, d
         from nexus_auth.service import license_error
         problem = license_error(lic) or ("license_inactive", "License is not authorised.")
         fail("NEXUS_LICENSE_NOT_AUTHORIZED", problem[1])
-    if not reading.get("license_available") or not detected:
+    if not serial_detected:
         fail("TALLY_LICENSE_DATA_UNAVAILABLE", "Unable to read the actual Tally serial. Check the Tally connection and license.")
-    elif registered and not serial_match:
-        fail("TALLY_SERIAL_MISMATCH", f"This account is licensed for Tally serial {registered}. Open the matching Tally installation.")
-    ready = bool(not errors and connected and company_match and serial_match and licensed and authorized)
+    ready = bool(not errors and connected and company_match and serial_detected and licensed and authorized)
     if ready:
         _record_company_mapping(gstin=current_gstin, detected_serial=detected, company_name=company_name)
     return dict(
         tally_connected=connected, company_verified=company_match, company_name=company_name, company_gstin=current_gstin,
         source_file_gstin=source_gstin, current_tally_company_name=company_name, current_tally_company_gstin=current_gstin,
-        current_company_gstin=current_gstin, registered_tally_serial=registered, detected_tally_serial=detected, serial_number=detected,
+        current_company_gstin=current_gstin, registered_tally_serial="", detected_tally_serial=detected, serial_number=detected,
+        nexus_user_id=link.nexus_user_id if link else "", connector=_connector_state(connection),
         license_available=bool(reading.get("license_available")), license_error_detail=reading.get("license_error_detail", ""),
         edition=reading.get("edition", ""), tally_edition=reading.get("edition", ""),
         tally_software_services=reading.get("tally_software_services", ""), license_administrator=reading.get("license_administrator", ""),
-        license_verified=bool(serial_match and licensed), device_authorized=authorized, device_limit_allowed=True,
+        license_verified=licensed, device_authorized=authorized, device_limit_allowed=True,
         product_allowed=licensed, license_source="nexus", license_plan=lic.get("license_plan", ""),
         expiry_date=lic.get("expires_at", ""), status=lic.get("state", ""),
         company={"name": company_name, "source_gstin": source_gstin, "tally_gstin": current_gstin, "gstin_match": company_match},
-        tally_license={"registered_serial": registered, "detected_serial": detected, "match": serial_match},
+        tally_license={"registered_serial": "", "detected_serial": detected, "match": serial_detected},
         product={"allowed": licensed, "limit": 1, "used": 1 if licensed else 0},
         device={"authorized": authorized, "device_name": device_name or fingerprint, "device_fingerprint": fingerprint,
                 "limit": 1, "used": 1 if authorized else 0, "limit_allowed": True},
         errors=errors, ready=ready, ready_for_master_preparation=ready,
         verification_result=errors[0]["code"] if errors else LICENSE_VERIFIED,
         license_error=errors[0]["code"] if errors else "",
-        message=errors[0]["message"] if errors else "Correct company and the Nexus-licensed Tally serial are in use on this activated laptop.",
+        message=errors[0]["message"] if errors else "The correct company is open in TallyPrime and the Nexus license is valid on this activated laptop.",
     )
 
 
@@ -641,7 +673,8 @@ def pre_import_security_check(batch, user, device_fingerprint="", device_name=""
     company_match = bool(connected and source_gstin and source_gstin == current_gstin)
     if getattr(settings, 'TALLY_LOCAL_AGENT_REQUIRED', False):
         reading = {'serial_number': connection.get('serial_number', ''),
-                   'license_available': bool(connection.get('serial_number'))}
+                   'license_available': bool(connection.get('serial_number')),
+                   'edition': connection.get('edition', ''), 'license_administrator': connection.get('license_administrator', '')}
     else:
         reading = read_tally_license(client=client) if connection.get("read_connected") else {}
     if user is not None and getattr(user, "is_authenticated", False) and user.nexus_links.exists():
@@ -678,11 +711,11 @@ def pre_import_security_check(batch, user, device_fingerprint="", device_name=""
             errors.append({"code": code, "message": message})
 
     if not connected:
-        fail("TALLY_NOT_CONNECTED", "Connect to Tally and open the required company.")
+        fail(*_connection_problem(connection))
     if not source_gstin:
         fail("SOURCE_COMPANY_GSTIN_MISSING", "Identify the company GSTIN from the uploaded return.")
-    elif connection.get("read_connected") and not company_match:
-        fail("COMPANY_GSTIN_MISMATCH", f"Open the Tally company having GSTIN {source_gstin}.")
+    elif connection.get("read_connected") and not company_match and (current_gstin or "connector_known" not in connection):
+        fail("COMPANY_GSTIN_MISMATCH", _gstin_mismatch_message(source_gstin, current_gstin, company_name))
     if not registered:
         owned_elsewhere = bool(detected and ProductLicense.objects.filter(licensed_tally_serial=detected)
                                .exclude(customer=user).exclude(status=ProductLicense.REVOKED).exists())
@@ -738,6 +771,7 @@ def pre_import_security_check(batch, user, device_fingerprint="", device_name=""
         source_file_gstin=source_gstin, current_tally_company_name=company_name,
         current_tally_company_gstin=current_gstin, current_company_gstin=current_gstin,
         registered_tally_serial=registered, detected_tally_serial=detected, serial_number=detected,
+        connector=_connector_state(connection),
         license_available=bool(reading.get("license_available")),
         license_error_detail=reading.get("license_error_detail", ""),
         edition=reading.get("edition", ""), tally_edition=reading.get("edition", ""),

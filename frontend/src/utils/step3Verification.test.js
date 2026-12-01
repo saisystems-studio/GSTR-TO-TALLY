@@ -14,12 +14,15 @@ test('confirmation requires all six independent checks', () => {
   assert.equal(step3Ready({ ...good(), errors: [{ code: 'BLOCKED' }] }), false)
   assert.equal(step3Ready({ license_verified: true }), false)
 })
-test('table exposes both serials and the real product usage count; device limit gates step3Ready, not a table row', () => {
+const row = (rows, label) => rows.find(r => r[0] === label)
+test('table shows the ten statuses, the actual serial and the real product usage count; device limit gates step3Ready, not a table row', () => {
   const rows = step3Rows(good())
-  assert.deepEqual(rows[2].slice(1, 3), ['ABC', 'ABC'])
-  assert.equal(rows[3][2], '1/1 Used')
+  assert.deepEqual(rows.map(r => r[0]), ['Connector Installed', 'Connector Running', 'Connector Paired', 'TallyPrime Reachable', 'Company Open',
+    'Company GSTIN Detected', 'Actual Tally Serial Detected', 'Product License Valid', 'Device Authorized', 'Ready for Import'])
+  assert.equal(row(rows, 'Actual Tally Serial Detected')[2], 'ABC')
+  assert.equal(row(rows, 'Product License Valid')[2], '1/1 Used')
   // The device limit is no longer a table row (HEAD already renders 4 rows); it is still enforced by step3Ready (see test above).
-  assert.equal(rows.some(row => row[2] === '1/2 Used'), false)
+  assert.equal(rows.some(r => r[2] === '1/2 Used'), false)
   assert.equal(step3Ready({ ...good(), device: { ...good().device, limit_allowed: false } }), false)
 })
 
@@ -29,7 +32,7 @@ test('server-verified agent wins over a stale loopback paired:false; without it,
   assert.equal(step3Complete(good(), { paired: false, tally: { reachable: true } }), true)
   const unverified = { ...good(), tally_connected: false }
   assert.equal(step3Complete(unverified, { paired: false }), false)
-  assert.equal(step3Rows(unverified, { paired: false }).find(r => r[0] === 'Connector Pairing')[3], false)
+  assert.equal(step3Rows(unverified, { paired: false }).find(r => r[0] === 'Connector Paired')[3], false)
 })
 
 test('complete when server-verified and Connector paired; every row then passes', () => {
@@ -59,4 +62,21 @@ test('mismatching GSTIN or disconnected Tally is never step3Complete; matching c
   assert.equal(step3Complete(ok, null), true)
   assert.equal(step3Complete({ ...ok, company: { gstin_match: false }, ready: false, errors: [{ code: 'COMPANY_GSTIN_MISMATCH' }] }, null), false)
   assert.equal(step3Complete({ ...ok, tally_connected: false, ready: false, errors: [{ code: 'TALLY_NOT_CONNECTED' }] }, null), false)
+})
+
+test('any detected serial is accepted for a Nexus account; stages of a failure are told apart', () => {
+  const nexus = { ...good(), license_source: 'nexus', tally_license: { match: true, registered_serial: '', detected_serial: '999' } }
+  assert.equal(step3Complete(nexus, { paired: true }), true)
+  assert.deepEqual(row(step3Rows(nexus, null), 'Actual Tally Serial Detected').slice(1, 4), ['Any (read from TallyPrime)', '999', true])
+  const down = { ...good(), ready: false, tally_connected: false, connector: { paired: true, running: true, tally_reachable: false, company_open: false }, errors: [{ code: 'TALLY_NOT_RUNNING' }] }
+  assert.equal(row(step3Rows(down, { paired: true, tally: { reachable: false } }), 'TallyPrime Reachable')[2], 'TallyPrime Not Running')
+  const empty = { ...down, connector: { ...down.connector, tally_reachable: true } }
+  assert.equal(row(step3Rows(empty, { paired: true, tally: { reachable: true, companies_open: 0 } }), 'Company Open')[2], 'Open a Tally Company')
+  const off = { ...down, connector: { paired: false, running: false, tally_reachable: false, company_open: false } }
+  assert.equal(row(step3Rows(off, null), 'Connector Running')[2], 'Connector Not Running')
+  assert.equal(step3Rows(off, null).some(r => r[0] === 'Ready for Import' && r[3]), false)
+})
+test('a GSTIN mismatch shows both the uploaded and the detected GSTIN', () => {
+  const r = { ...good(), company: { gstin_match: false, source_gstin: '33AAAAA0000A1Z5', tally_gstin: '29BBBBB0000B1Z5', name: 'Co' } }
+  assert.deepEqual(row(step3Rows(r, null), 'Company GSTIN Detected').slice(1, 4), ['33AAAAA0000A1Z5', '29BBBBB0000B1Z5 (Co)', false])
 })

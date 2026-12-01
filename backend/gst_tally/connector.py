@@ -36,20 +36,35 @@ def online(agent):
 NEXUS_MANAGED = 'NEXUS-MANAGED'   # marker on a local ProductLicense row that only mirrors a Nexus license
 
 
-def nexus_authorized(user, serial):
-    """True only while Nexus (the licensing authority) still authorises this user's serial. Each matching link is
-    re-validated with Nexus (bounded age), so a revoked/transferred/expired device stops being authorised promptly."""
-    if not serial or not getattr(user, 'nexus_links', None):
+def nexus_authorized(user, device_id=''):
+    """True only while Nexus (the licensing authority) still authorises this account, on ``device_id`` when given. Each link
+    is re-validated with Nexus (bounded age), so a revoked/transferred/expired device stops being authorised promptly.
+    The Nexus User ID identifies the product licence; it says nothing about which TallyPrime serial this PC runs."""
+    if not user or not getattr(user, 'nexus_links', None):
         return False
     from nexus_auth.service import revalidate
-    return any(revalidate(link) for link in user.nexus_links.filter(nexus_user_id=serial, revoked_reason=''))
+    links = user.nexus_links.filter(revoked_reason='')
+    if device_id:
+        links = links.filter(client_device_id=device_id[:64])
+    return any(revalidate(link) for link in links)
+
+
+def nexus_managed(license):
+    return getattr(license, 'display_activation_key', '') == NEXUS_MANAGED
+
+
+def serial_accepted(agent):
+    """The serial TallyPrime reports now. For Nexus accounts any real serial is accepted (Nexus authorises the account and
+    device). A locally sold ProductLicense is itself issued per Tally serial, so that entitlement still applies."""
+    license = agent.device.license
+    return bool(agent.detected_serial) and (nexus_managed(license) or agent.detected_serial == license.licensed_tally_serial)
 
 
 def license_allowed(license):
     from subscriptions.services import check_request_block
-    if license.display_activation_key == NEXUS_MANAGED:
+    if nexus_managed(license):
         # A mirror row is never trusted by itself: it is valid only while the live Nexus link is authorised.
-        return bool(license.customer.is_active and nexus_authorized(license.customer, license.licensed_tally_serial)
+        return bool(license.customer.is_active and nexus_authorized(license.customer)
                     and check_request_block(license.customer) is None)
     return (license.customer.is_active and license.status in ('ACTIVE', 'EXPIRING')
             and (not license.expiry_date or license.expiry_date >= timezone.localdate())
@@ -59,8 +74,7 @@ def license_allowed(license):
 def verified(agent):
     return bool(online(agent) and agent.tally_reachable and license_allowed(agent.device.license)
                 and agent.device.status == LicensedDevice.ACTIVE
-                and agent.detected_serial and agent.detected_company_gstin
-                and agent.detected_serial == agent.device.license.licensed_tally_serial
+                and agent.detected_company_gstin and serial_accepted(agent)
                 and (not agent.device.license.company_restricted
                      or agent.detected_company_gstin == agent.device.license.licensed_gstin))
 
@@ -109,14 +123,15 @@ def snapshot(agent):
     # These labels intentionally remain customer-facing. Connector internals
     # never belong in the normal import UI.
     label = ('Connector Required' if not agent else 'Connecting to Tally...' if not connected
-             else 'Tally Not Running' if not reachable else
-             'Ready to Import' if ready else 'Company Verification Required')
+             else 'TallyPrime Not Running' if not reachable else
+             'Ready to Import' if ready else
+             'Open a Tally Company' if (agent.identity or {}).get('companies_open') == '0' else 'Company Verification Required')
     from .tally.odbc import period_fields
     identity = agent.identity if agent and reachable else {}
     period = period_fields(identity.get('financial_year_from'), identity.get('financial_year_to')) if reachable else {}
     return {**identity, **period, 'status': label, 'agent_status': label, 'connected': connected, 'verified': ready,
             'tally_reachable': reachable, 'tally_connected': reachable,
-            'company_open': bool(reachable and agent.detected_company_name),
+            'company_open': bool(reachable and agent.detected_company_name), 'connector_known': bool(agent),
             'read_connected': reachable, 'http_connected': reachable, 'can_import': ready,
             'company_name': agent.detected_company_name if reachable else '',
             'company_gstin': agent.detected_company_gstin if reachable else '',
@@ -163,8 +178,11 @@ class EnrollView(PublicConnectorView):
 
 
 def serial_authorized(user, serial):
-    return nexus_authorized(user, serial) or any(
-        license_allowed(row) for row in ProductLicense.objects.filter(customer=user, licensed_tally_serial=serial)) if user and serial else False
+    """May this account use the PC whose TallyPrime reports ``serial``? A Nexus account may use any real serial."""
+    if not (user and serial):
+        return False
+    return nexus_authorized(user) or any(
+        license_allowed(row) for row in ProductLicense.objects.filter(customer=user, licensed_tally_serial=serial))
 
 
 PAIRING_ABANDONED_SECONDS = 900
@@ -187,7 +205,7 @@ def pending_takeover_refusal(row, user):
 
 TAKEOVER_REFUSALS = {
     'TALLY_SERIAL_UNAVAILABLE': 'Open TallyPrime on this PC, wait a few seconds, then click Pair Connector.',
-    'ACCOUNT_NOT_AUTHORIZED': 'Your account is not registered for the Tally serial on this PC. Sign in with the account registered for it.',
+    'ACCOUNT_NOT_AUTHORIZED': 'Your account has no active GSTR2Tally license for this PC. Sign in with a licensed account.',
     'PAIRING_IN_PROGRESS': 'Another authorised account is pairing it now. Finish there, or try again in 15 minutes.'}
 
 
@@ -214,8 +232,7 @@ class PairView(APIView):
                 raise ValidationError({'code': 'pairing_owned_elsewhere', 'reason_code': refusal,
                                        'detail': 'This Connector is already being paired by another account or browser. '
                                                  + TAKEOVER_REFUSALS[refusal]})
-        links = request.user.nexus_links.all()
-        if links.exists() and not any(nexus_authorized(request.user, link.nexus_user_id) for link in links.filter(revoked_reason='')):
+        if request.user.nexus_links.exists() and not nexus_authorized(request.user):
             raise ValidationError('Your Nexus license is not authorised on this device. Sign in again.')
         row.owner, row.browser_device = request.user, fp
         row.save(update_fields=['owner', 'browser_device'])
@@ -263,7 +280,7 @@ class RelinkView(APIView):
             return Response({'code': 'CONNECTOR_OTHER_ACCOUNT', 'can_switch': allowed,
                              'detail': 'The Connector on this PC is paired with another account.' + (
                                  ' You can switch this PC to your account.' if allowed else
-                                 ' Your account is not licensed for the Tally serial on this PC.'),
+                                 ' Your account has no active GSTR2Tally license for this PC.'),
                              **({'challenge': challenge, 'switch_ticket': sign('switch')} if allowed else {})}, status=409)
         if agent.device.status != LicensedDevice.ACTIVE or not license_allowed(agent.device.license):
             return Response({'code': 'DEVICE_NOT_AUTHORIZED', 'detail': 'This device or its license is not authorised. Use device transfer.'}, status=403)
@@ -322,10 +339,10 @@ class ClaimEnrollmentView(PublicConnectorView):
                     code, reason = 'MULTIPLE_COMPANIES_OPEN', 'Several companies are open in TallyPrime. Keep only the GST-registered company open and retry.'
                 else:
                     code, reason = 'COMPANY_GSTIN_NOT_DETECTED', 'No GST-registered company is selected in TallyPrime (company GSTIN not detected). Open the GST-registered company and retry.'
-            elif not nexus_authorized(row.owner, claim_serial):
-                code, reason = 'NEXUS_NOT_AUTHORIZED', 'This account is not authorised by Nexus for the Tally serial read from TallyPrime.'
+            elif not nexus_authorized(row.owner):
+                code, reason = 'NEXUS_NOT_AUTHORIZED', 'This account has no active Nexus product license.'
             else:
-                code, reason = 'LICENSE_NOT_FOUND', 'No active license matches this account, Tally serial and company GSTIN.'
+                code, reason = 'LICENSE_NOT_FOUND', 'No active product license was found for this account.'
             cache.set(f'claim-reason:{row.enrollment_id}', {'code': code, 'message': reason}, 600)
             return Response({'status': 'Company Verification Required', 'reason': reason, 'reason_code': code, 'message': reason}, status=202)
         device = LicensedDevice.objects.filter(license=license, device_fingerprint=str(row.installation_id)).first()
@@ -336,7 +353,10 @@ class ClaimEnrollmentView(PublicConnectorView):
         if device and device.status != LicensedDevice.ACTIVE:
             return Response({'detail': 'Device requires administrator authorization.'}, status=403)
         if not device:
-            if license.licensed_devices.filter(status=LicensedDevice.ACTIVE).count() >= license.allowed_devices:
+            # Nexus decides which devices a Nexus account may use (and revokes a replaced one); the mirror row's own counter
+            # must not lock out the replacement PC, or this PC after its Connector was re-paired.
+            by_nexus = nexus_managed(license) and nexus_authorized(row.owner, row.browser_device)
+            if not by_nexus and license.licensed_devices.filter(status=LicensedDevice.ACTIVE).count() >= license.allowed_devices:
                 return Response({'detail': 'Device limit reached.'}, status=403)
             device = LicensedDevice.objects.create(license=license, device_fingerprint=str(row.installation_id),
                                                   device_name='GSTR2Tally Windows Connector')
@@ -351,10 +371,10 @@ class ClaimEnrollmentView(PublicConnectorView):
 
     @staticmethod
     def nexus_mirror(owner, serial, gstin):
-        """Nexus-only accounts have no local licence. Create a mirror only when Nexus has authorised this owner's
-        serial and the Connector itself read that same serial and a GSTIN from TallyPrime. No licence is invented:
+        """Nexus-only accounts have no local licence. Create a mirror only when Nexus has authorised this owner
+        and the Connector itself read a serial and a GSTIN from this PC's TallyPrime. No licence is invented:
         license_allowed() keeps re-checking the live Nexus link. An existing local licence is never touched."""
-        if not (re.fullmatch(r'[0-9A-Z]{15}', gstin) and serial and nexus_authorized(owner, serial)):
+        if not (re.fullmatch(r'[0-9A-Z]{15}', gstin) and serial and nexus_authorized(owner)):
             return None
         key_hash = digest(f'nexus-managed|{owner.pk}|{serial}|{gstin}')
         license, _ = ProductLicense.objects.select_for_update().get_or_create(
@@ -368,14 +388,14 @@ class ClaimEnrollmentView(PublicConnectorView):
         return {'agent_id': agent.pk, 'user_id': agent.device.license.customer_id,
                 'device_id': agent.device_id, 'installation_id': str(agent.installation_id),
                 'company_gstin': company_gstin or agent.device.license.licensed_gstin,
-                'tally_serial': agent.device.license.licensed_tally_serial}
+                'tally_serial': (agent.detected_serial if nexus_managed(agent.device.license) else '') or agent.device.license.licensed_tally_serial}
 
 
 class HeartbeatView(PublicConnectorView):
     def post(self, request):
         agent = authenticated_agent(request)
         identity = {key: str(request.data.get(key, ''))[:100] for key in
-                    ('company_state', 'financial_year_from', 'financial_year_to', 'books_from', 'edition', 'license_administrator')}
+                    ('company_state', 'financial_year_from', 'financial_year_to', 'books_from', 'edition', 'license_administrator', 'companies_open')}
         LocalTallyAgent.objects.filter(pk=agent.pk).update(
             identity=identity,
             detected_serial=str(request.data.get('tally_serial', '')).strip()[:64],
@@ -398,7 +418,7 @@ class StatusView(APIView):
         license = ProductLicense.objects.filter(customer=request.user).first()
         # Nexus is the licensing authority for Nexus-linked accounts: they hold no local ProductLicense row, so the
         # authorised, unrevoked, unexpired NexusLink (verified by Nexus at sign-in/poll) is what proves a linked licence.
-        nexus_ok = any(nexus_authorized(request.user, link.nexus_user_id) for link in request.user.nexus_links.filter(revoked_reason='')[:1])
+        nexus_ok = nexus_authorized(request.user)
         # Persisted pairing means the Connector actually received credentials (an agent exists); a browser-side pair
         # that is still waiting for company verification is NOT pairing.
         result.update(pairing_persisted=bool(agent), pairing_pending=bool(not agent and pending),
@@ -449,7 +469,7 @@ class NextJobView(PublicConnectorView):
             blic = batch.product_license
             batch_gstin = str(batch.company_gstin or '').strip().upper()
             scope_ok = bool(batch_gstin and batch_gstin == str(agent.detected_company_gstin or '').strip().upper()
-                            and (blic is None or blic.licensed_tally_serial == lic.licensed_tally_serial))
+                            and (blic is None or nexus_managed(lic) or blic.licensed_tally_serial == lic.licensed_tally_serial))
         if batch.uploaded_by_id != lic.customer_id or not scope_ok:
             job.status, job.error_message = LocalTallyJob.FAILED, 'Job scope mismatch.'
             job.save(update_fields=['status', 'error_message'])

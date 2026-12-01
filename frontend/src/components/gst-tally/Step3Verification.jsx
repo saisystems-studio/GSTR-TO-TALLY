@@ -1,36 +1,16 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import LoadingButton from '../common/LoadingButton'
 import DeviceTransferDialog from './DeviceTransferDialog'
 import { pairConnectorEnrollment } from '../../services/gstTallyApi'
 import { awaitPairingConfirmed, REASONS } from '../../utils/pairingState'
+import { startConnector, useConnectorHealth } from '../../utils/connectorMonitor'
 import { pairingState, step3Complete, step3Rows } from '../../utils/step3Verification'
-
-const LOCAL_HEALTH_URL = import.meta.env.VITE_CONNECTOR_HEALTH_URL || 'http://127.0.0.1:47831/health'
-// Reads the Connector's loopback health. Polls every 5 s; every response carries a sequence number so a slow older reply can
-// never overwrite a newer one. `refresh()` re-reads immediately (used right after a pairing attempt).
-function useLocalConnector(active) {
-  const [local, setLocal] = useState(null)
-  const seq = useRef(0)
-  const inFlight = useRef(null)   // never overlap loopback health reads: a second caller shares the pending one
-  const read = useCallback(() => {
-    if (inFlight.current) return inFlight.current
-    const mine = ++seq.current
-    inFlight.current = fetch(LOCAL_HEALTH_URL, { cache: 'no-store' }).then(r => r.json()).then(h => { const fresh = h?.app === 'GSTR2TallyConnector' ? h : null; if (mine === seq.current) setLocal(fresh); return fresh }).catch(() => { if (mine === seq.current) setLocal(null); return null }).finally(() => { inFlight.current = null })
-    return inFlight.current
-  }, [])
-  useEffect(() => {
-    if (!active) return undefined
-    read(); const timer = setInterval(read, 5000)
-    return () => { seq.current += 1; clearInterval(timer) }
-  }, [active, read])
-  return [local, read]
-}
 
 export default function Step3Verification({ companyInfo, companyResult, licenseResult, confirmLoading, confirmProgress = '', confirmDone, confirmError, onSelectGstin, onConfirmMasters, onRetryLicense }) {
   const [visible, setVisible] = useState(true)
   const [transferDismissed, setTransferDismissed] = useState(false)
-  const [local, refreshLocal] = useLocalConnector(Boolean(licenseResult))
+  const [local, refreshLocal] = useConnectorHealth(Boolean(licenseResult))
   const [pairBusy, setPairBusy] = useState(false)
   const [pairError, setPairError] = useState('')
   const pairing = useRef(false)
@@ -67,12 +47,12 @@ export default function Step3Verification({ companyInfo, companyResult, licenseR
   if (!licenseResult && !needsPick) return null
   const rows = licenseResult ? step3Rows(licenseResult, local) : []
   const errors = [...(licenseResult?.errors || [])]
-  if (licenseResult && !pairingState(licenseResult, local).ok) errors.push({ code: 'CONNECTOR_NOT_PAIRED', message: pairingState(licenseResult, local).detail + '. Keep the Connector running, sign in, then Retry Verification.' })
+  if (licenseResult && !pairingState(licenseResult, local).ok && !errors.some(error => error.code.startsWith('CONNECTOR_'))) errors.push({ code: 'CONNECTOR_NOT_PAIRED', message: pairingState(licenseResult, local).detail + '. Keep the Connector running, sign in, then Retry Verification.' })
   if (companyResult && !companyResult.company_details_saved) {
     errors.push({ code: 'COMPANY_DETAILS_NOT_SAVED', message: companyResult.message || 'Verify and save company details before continuing.' })
   }
   const title = needsPick ? 'Select Company GSTIN' : !companyResult ? 'Verifying company details...' : complete ? 'Verification Complete' : 'Verification Failed'
-  const showConnectionHelp = errors.some(error => ['TALLY_NOT_CONNECTED', 'TALLY_LICENSE_DATA_UNAVAILABLE'].includes(error.code))
+  const showConnectionHelp = errors.some(error => ['TALLY_NOT_CONNECTED', 'TALLY_NOT_RUNNING', 'TALLY_LICENSE_DATA_UNAVAILABLE'].includes(error.code))
   const transferOffer = licenseResult?.device_transfer?.transfer_available && !transferDismissed ? licenseResult.device_transfer : null
   return <>
     {transferOffer && <DeviceTransferDialog offer={transferOffer} onDone={() => { setTransferDismissed(true); onRetryLicense?.() }} onCancel={() => setTransferDismissed(true)} />}
@@ -110,6 +90,10 @@ export default function Step3Verification({ companyInfo, companyResult, licenseR
         </>}
         <footer className="step3-footer">
           {licenseResult && local && local.paired === false && <LoadingButton className="step3-primary" loading={pairBusy} disabled={!local.enrollment} onClick={pairConnector}>Pair Connector</LoadingButton>}
+          {licenseResult && !local && !licenseResult.tally_connected && <>
+            <button className="step3-secondary" onClick={startConnector}>Start Connector</button>
+            <a className="step3-secondary" href="/gstr2tally/downloads/GSTR2TallyConnectorSetup.exe" download>Download Connector</a>
+          </>}
           <button className="step3-secondary" onClick={() => setVisible(false)}>Close</button>
           {!needsPick && !complete && <LoadingButton className="step3-primary" onClick={onRetryLicense}>Retry Verification</LoadingButton>}
           {complete && <LoadingButton className="step3-primary" loading={confirmLoading} disabled={!complete || confirmDone || confirmLoading} onClick={onConfirmMasters}>{confirmDone ? 'Confirmed' : confirmError ? 'Retry' : 'Confirm & Continue'}</LoadingButton>}
@@ -135,6 +119,11 @@ const errorTitles = {
   DEVICE_LIMIT_REACHED: 'Device Limit Reached',
   DEVICE_NOT_AUTHORIZED: 'Device Not Authorized',
   TALLY_NOT_CONNECTED: 'Tally Not Connected',
+  TALLY_NOT_RUNNING: 'TallyPrime Not Running',
+  NO_COMPANY_OPEN: 'Open a Tally Company',
+  MULTIPLE_COMPANIES_OPEN: 'Several Companies Open',
+  COMPANY_GSTIN_NOT_DETECTED: 'Company GSTIN Not Detected',
+  CONNECTOR_NOT_RUNNING: 'Connector Not Running',
   TALLY_LICENSE_DATA_UNAVAILABLE: 'Tally License Could Not Be Read',
   CONNECTOR_NOT_PAIRED: 'Connector Not Paired',
   NEXUS_LICENSE_NOT_AUTHORIZED: 'License Not Authorized',
