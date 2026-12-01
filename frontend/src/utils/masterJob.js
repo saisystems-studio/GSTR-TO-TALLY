@@ -1,6 +1,11 @@
 // Follows one master-preparation job with read-only GETs; never POSTs. A failed poll is tolerated for a while: the job keeps
 // running on the server, so losing a few polls must not start another one.
-export async function waitForMasterJob(started, getStatus, onProgress = () => {}, { intervalMs = 2000, maxPollFailures = 15 } = {}) {
+export function masterProgressText(status) {
+  const stage = status?.stage || 'Starting master preparation'
+  return status?.total ? `${stage} (${status.processed} of ${status.total})` : stage
+}
+
+export async function waitForMasterJob(started, getStatus, onProgress = () => {}, { intervalMs = 1000, maxPollFailures = 6, pollTimeoutMs = 15000 } = {}) {
   let job = started
   let failures = 0
   while (job?.in_progress) {
@@ -8,7 +13,11 @@ export async function waitForMasterJob(started, getStatus, onProgress = () => {}
     await new Promise(resolve => setTimeout(resolve, intervalMs))
     let next
     try {
-      next = await getStatus()
+      let timer
+      const timeout = new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error('The server is not reporting master preparation progress. Check the network, then Retry.')), pollTimeoutMs)
+      })
+      try { next = await Promise.race([getStatus(), timeout]) } finally { clearTimeout(timer) }
       failures = 0
     } catch (error) {
       if (++failures >= maxPollFailures) throw error

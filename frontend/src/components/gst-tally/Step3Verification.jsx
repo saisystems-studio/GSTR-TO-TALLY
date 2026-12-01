@@ -27,7 +27,7 @@ function useLocalConnector(active) {
   return [local, read]
 }
 
-export default function Step3Verification({ companyInfo, companyResult, licenseResult, confirmLoading, confirmDone, confirmError, onSelectGstin, onConfirmMasters, onRetryLicense }) {
+export default function Step3Verification({ companyInfo, companyResult, licenseResult, confirmLoading, confirmProgress = '', confirmDone, confirmError, onSelectGstin, onConfirmMasters, onRetryLicense }) {
   const [visible, setVisible] = useState(true)
   const [transferDismissed, setTransferDismissed] = useState(false)
   const [local, refreshLocal] = useLocalConnector(Boolean(licenseResult))
@@ -102,6 +102,7 @@ export default function Step3Verification({ companyInfo, companyResult, licenseR
               </div>)}
             </div>
           </section>}
+          {confirmLoading && <aside className="step3-help" role="status" aria-live="polite"><strong>Preparing Tally masters</strong><span>{confirmProgress}</span></aside>}
           {confirmError && <section className="step3-issues" role="alert"><div className="step3-issue"><span className="step3-issue-icon" aria-hidden="true">!</span><div className="step3-issue-content"><div className="step3-issue-heading"><strong>Could not continue</strong></div><p>{confirmError}</p></div></div></section>}
           {pairError && <section className="step3-issues" role="alert"><div className="step3-issue"><span className="step3-issue-icon" aria-hidden="true">!</span><div className="step3-issue-content"><p>{pairError}</p></div></div></section>}
           {local && local.paired === false && !local.enrollment && <aside className="step3-help"><strong>No pairing offer from the Connector</strong><span>It only offers pairing to its configured web origin. Restart the Connector for this site, then Retry.</span></aside>}
