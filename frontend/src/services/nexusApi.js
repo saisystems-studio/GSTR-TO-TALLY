@@ -35,7 +35,12 @@ async function request(path, body, method = 'POST') {
   return data
 }
 
-export const getNexusConfig = () => request('/config/', null, 'GET').catch(() => ({ enabled: false }))
+// No silent fallback: a failed or slow config call rejects so the login page can say so instead of showing legacy forms.
+export const CONFIG_TIMEOUT_MS = 8000
+export const getNexusConfig = () => Promise.race([
+  request('/config/', null, 'GET'),
+  new Promise((_, reject) => setTimeout(() => reject(new Error('Unable to connect to licensing server (timed out).')), CONFIG_TIMEOUT_MS)),
+])
 export const detectTallySerial = () => request('/tally/detect/', null, 'GET')
 export const pairConnector = (enrollment_id, proof) => request('/connector/pair/', { enrollment_id, proof })
 export const nexusRegister = values => request('/register/', values)
