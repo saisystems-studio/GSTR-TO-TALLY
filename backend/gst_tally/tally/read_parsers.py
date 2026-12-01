@@ -281,7 +281,7 @@ def parse_master_query_response(raw, expected_company="", operation="master_quer
     for tag in ("LEDGER", "STOCKITEM", "UNIT"):
         for node in envelope["root"].iter(tag):
             name = (node.get("NAME") or node.findtext("NAME") or "").strip()
-            gstin = normalize_gstin(node.findtext(".//GSTREGISTRATIONNO") or "")
+            gstin = normalize_gstin(node.findtext(".//GSTREGISTRATIONNO") or node.findtext(".//PARTYGSTIN") or "")
             if name:
                 names[name.casefold()] = name
             if name and gstin:

@@ -1,5 +1,6 @@
 import xml.etree.ElementTree as ET
 from datetime import timedelta
+from time import sleep as mock_sleep
 from unittest import mock
 
 from django.test import override_settings
@@ -17,6 +18,11 @@ WRITE = '<ENVELOPE><HEADER><TALLYREQUEST>Import Data</TALLYREQUEST></HEADER><BOD
 
 @override_settings(TALLY_LOCAL_AGENT_REQUIRED=True, TALLY_AGENT_READ_TIMEOUT=1, TALLY_AGENT_RESULT_TIMEOUT=1)
 class RelayLifecycleTests(ConnectorTests):
+    def setUp(self):
+        super().setUp()
+        from django.core.cache import cache
+        cache.delete(f"agent-tally-unresponsive:{self.agent.id}")   # agent ids repeat across tests; the cache persists
+
     """Inherits the Connector fixture (agent, license, batch). Re-runs of inherited tests are harmless."""
     def fresh_agent(self):
         self.heartbeat()
@@ -50,7 +56,11 @@ class RelayLifecycleTests(ConnectorTests):
     def test_unconfirmed_write_is_never_blindly_retried_or_duplicated(self):
         client = self.fresh_agent()
         for _ in range(2):   # an identical resend attaches to the SAME job
-            with self.assertRaises(TallyConnectionError) as ctx:
+            # The Connector claims it (so it may have reached Tally) but its result never arrives.
+            def claim(_seconds):
+                LocalTallyJob.objects.filter(status=LocalTallyJob.QUEUED).update(status=LocalTallyJob.SENDING, claimed_at=timezone.now())
+                mock_sleep(0.05)
+            with mock.patch("gst_tally.tally.local_agent_transport.time.sleep", claim), self.assertRaises(TallyConnectionError) as ctx:
                 client.post(WRITE)
             self.assertEqual(ctx.exception.code, "TALLY_AGENT_RESULT_UNKNOWN")
             self.assertIn("NOT retried", str(ctx.exception))

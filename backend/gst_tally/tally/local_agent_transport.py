@@ -22,8 +22,8 @@ class LocalAgentTallyClient:
     unknown, the existing import reconciliation/query-back logic decides the
     safe next action rather than blindly creating another voucher.
     """
-    def __init__(self, agent, batch):
-        self.agent, self.batch = agent, batch
+    def __init__(self, agent, batch, run_id=""):
+        self.agent, self.batch, self.run_id = agent, batch, run_id
         self.last_http_status = None
 
     def post(self, payload, headers=None):
@@ -45,9 +45,14 @@ class LocalAgentTallyClient:
             expires = timezone.now() + timedelta(seconds=wait + 30)
         else:
             # WRITE: deterministic key, so an identical resend attaches to the SAME job and can never create a second write.
-            key = hashlib.sha256((str(self.batch.pk) + chr(10) + body).encode()).hexdigest()
+            # Master writes are scoped to their preparation run (each run first re-reads what exists), so an old run's stored
+            # result is never replayed as if it were new. Only the preparation job sets run_id, and it never sends vouchers;
+            # voucher keys stay batch-wide.
+            scope = self.run_id + chr(10) if self.run_id else ""
+            key = hashlib.sha256((scope + str(self.batch.pk) + chr(10) + body).encode()).hexdigest()
             wait = float(getattr(settings, "TALLY_AGENT_RESULT_TIMEOUT", 90))
-            expires = timezone.now() + timedelta(minutes=15)
+            # Never outlives the caller: a write nobody is waiting for must not run late.
+            expires = timezone.now() + timedelta(seconds=wait)
         from django.core.cache import cache
         breaker = f"agent-tally-unresponsive:{self.agent.id}"
         # Circuit breaker: after repeated read timeouts the Connector's Tally is wedged. Further reads/writes would only pile up
@@ -55,13 +60,17 @@ class LocalAgentTallyClient:
         if (cache.get(breaker) or 0) >= 2:
             raise TallyConnectionError("TALLY_AGENT_UNRESPONSIVE", "Tally is not answering the Connector (repeated read timeouts). Nothing was sent. "
                                        "Close any open Tally dialog or restart TallyPrime, then retry.")
-        job, _ = LocalTallyJob.objects.get_or_create(
+        job, created = LocalTallyJob.objects.get_or_create(
             idempotency_key=key,
             defaults={"agent": self.agent, "batch": self.batch, "payload": {"operation": operation_name, "body": body, "headers": headers},
                       "expires_at": expires},
         )
         if job.agent_id != self.agent.id:
             raise TallyConnectionError("TALLY_AGENT_SCOPE_MISMATCH", "The Tally request belongs to another device.")
+        if not read and not created and job.status == LocalTallyJob.EXPIRED and job.claimed_at is None:
+            # Never claimed, so never sent: safe to queue the same write again.
+            LocalTallyJob.objects.filter(pk=job.pk, status=LocalTallyJob.EXPIRED, claimed_at__isnull=True).update(
+                status=LocalTallyJob.QUEUED, expires_at=expires, error_message="")
         if not job.payload.get("operation"):
             job.payload = {**job.payload, "operation": operation_name}
             job.save(update_fields=["payload"])
@@ -88,6 +97,9 @@ class LocalAgentTallyClient:
                 status=LocalTallyJob.EXPIRED, error_message="Read request timed out waiting for the Connector.")
             cache.set(breaker, (cache.get(breaker) or 0) + 1, 90)
             raise TallyConnectionError("TALLY_AGENT_READ_TIMEOUT", f"The Connector did not answer a read request within {int(wait)} seconds. Nothing was changed in Tally. Check that the Connector and TallyPrime are running, then retry.")
+        if LocalTallyJob.objects.filter(pk=job.pk, status=LocalTallyJob.QUEUED, claimed_at__isnull=True).update(
+                status=LocalTallyJob.EXPIRED, error_message="Write expired before the Connector claimed it; never sent."):
+            raise TallyConnectionError("TALLY_AGENT_WRITE_NOT_SENT", "The Connector did not pick up the request, so it was cancelled. Nothing was sent to Tally.")
         raise TallyConnectionError("TALLY_AGENT_RESULT_UNKNOWN", "Tally acknowledgement is pending; reconciliation is required before retrying. The write was NOT retried; check Tally before sending again.")
 
     def _heartbeat(self):

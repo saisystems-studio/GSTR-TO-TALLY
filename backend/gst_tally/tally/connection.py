@@ -5,7 +5,7 @@ import subprocess
 from django.conf import settings
 from .client import TallyClient, TallyConnectionError, endpoint, tcp_probe
 from .json_company_reader import get_tally_company_gst_registration, read_current_company_via_json
-from .read_requests import build_company_query_xml, build_ledger_query_xml
+from .read_requests import MASTER_QUERY_TYPES, build_company_query_xml, build_ledger_query_xml
 from .read_parsers import parse_company_query_response, parse_master_query_response
 from .version_transport import format_tally_version, parse_tally_version, select_transport
 
@@ -405,11 +405,30 @@ def diagnostics():
 
 def existing_masters(client=None):
     """Master lookup. Uses the master query builder/parser pair, never the voucher pair."""
-    raw = (client or TallyClient()).post(build_ledger_query_xml())
-    result = parse_master_query_response(raw)
-    if not result["query_valid"]:
-        raise TallyConnectionError("TALLY_MASTER_QUERY_FAILED", result["reason"])
-    return result["names"], result["gstins"]
+    client = client or TallyClient()
+    names, gstins, _details = bulk_masters(client)
+    return names, gstins
+
+
+def bulk_masters(client):
+    """Every ledger/stock item/unit in three single-type reads: names, GSTIN index and ledger properties."""
+    names, gstins, details = {}, {}, {}
+    for object_type in MASTER_QUERY_TYPES:
+        result = parse_master_query_response(client.post(build_ledger_query_xml(object_type)))
+        if not result["query_valid"]:
+            raise TallyConnectionError("TALLY_MASTER_QUERY_FAILED", result["reason"])
+        names.update(result["names"])
+        gstins.update(result["gstins"])
+        if object_type == "Ledger":
+            for node in result["root"].iter("LEDGER"):
+                name = (node.get("NAME") or node.findtext("NAME") or "").strip()
+                if name:
+                    details[name.casefold()] = _ledger_from_xml_node(node, name, "")
+                    gstin = details[name.casefold()]["gstin"]
+                    if gstin:
+                        gstins.setdefault(gstin, name)
+    return names, gstins, details
+
 
 def master_exists(master, client=None):
     """Use Tally's lightweight object export instead of enumerating every master."""
@@ -760,6 +779,10 @@ def _ledger_details_via_xml(name, company="", client=None):
             "read_transport": "XML",
         }
 
+    return _ledger_from_xml_node(node, name, text)
+
+
+def _ledger_from_xml_node(node, name, text):
     rates = {}
     gst_history_nodes = node.findall(".//GSTDETAILS.LIST")
     dated_history = sorted(
@@ -902,6 +925,10 @@ def ledger_details(name, company="", client=None):
     RATEDETAILS. XML remains a safe compatibility fallback.
     """
     active_client = client or TallyClient()
+    if getattr(active_client, "agent", None) is not None:
+        # Connector relay: this JSON read sends no fetch list, which Tally always rejects ("Fetchlist is Mandatory"),
+        # so it only cost one extra relay round trip per master.
+        return _ledger_details_via_xml(name, company=company, client=active_client)
 
     try:
         result = _ledger_details_via_json(

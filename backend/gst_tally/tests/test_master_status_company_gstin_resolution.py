@@ -26,13 +26,13 @@ def tally_status(company_name=COMPANY, gstin=GSTIN):
             "can_import": True, "message": "Tally company and GST registration detected."}
 
 
-def _masters_verified(masters, target_name, client):
+def _masters_verified(masters, target_name, client, progress=None):
     """These tests are about company/GSTIN resolution, not master creation: stand in for a Tally where every master was created and
     re-read successfully (never the real Tally that may be running on the developer's machine)."""
     return [{**m, "ledger_name": m["name"], "status": "Existing", "message": "verified"} for m in masters], []
 
 
-def _one_master_failed(masters, target_name, client):
+def _one_master_failed(masters, target_name, client, progress=None):
     rows = [{**m, "ledger_name": m["name"], "status": "Existing", "message": "verified"} for m in masters]
     if rows:
         rows[0].update(status="Failed", message="Tally rejected the ledger")
