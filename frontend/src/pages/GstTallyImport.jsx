@@ -1020,6 +1020,8 @@ function TallyConnectionIndicator({ status }) {
       await pairConnectorEnrollment({ enrollmentId: enrollment.enrollment_id, proof: enrollment.proof })
     } catch (error) {
       setPairError(error?.message || 'Pairing failed. Please try again.')
+      // Not a refusal of this account: the Connector has not read TallyPrime yet. Ask again by itself.
+      if (error?.reason_code === 'TALLY_SERIAL_UNAVAILABLE') window.setTimeout(() => PAIR_ATTEMPTED.delete(enrollment.enrollment_id), 15000)
     }
   }, [])
   // One automatic attempt per enrollment; later retries are manual.

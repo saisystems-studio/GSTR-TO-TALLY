@@ -4,6 +4,7 @@ import secrets
 from datetime import timedelta
 
 from django.conf import settings
+from django.db.models import Q
 from django.utils import timezone
 from django.core.cache import cache
 from django.utils import timezone
@@ -56,7 +57,8 @@ def digest(value):
 def fresh_discovery(fp, serial=None):
     if not fp:
         return None
-    qs = ConnectorDiscovery.objects.filter(enrollment__browser_device=fp, last_seen_at__gte=timezone.now() - timedelta(seconds=DISCOVERY_FRESH_SECONDS))
+    proven = cache.get(f"presence-enrollment:{digest(fp)}") or 0
+    qs = ConnectorDiscovery.objects.filter(Q(enrollment__browser_device=fp) | Q(enrollment_id=proven), last_seen_at__gte=timezone.now() - timedelta(seconds=DISCOVERY_FRESH_SECONDS))
     if serial:
         qs = ConnectorDiscovery.objects.filter(serial=serial, last_seen_at__gte=timezone.now() - timedelta(minutes=10))
     return qs.order_by("-last_seen_at").first()
@@ -559,8 +561,10 @@ class ConnectorPairView(PublicView):
         if row.consumed_at:
             return bad("This Connector is already paired with an account. Sign in to continue.", "connector_paired")
         if row.owner:
-            return bad("This Connector is already being linked to a signed-in account. Sign in with the account registered for the "
-                       "Tally serial on this PC.", "connector_linked")
+            # Reserved by an account whose pairing never completed (wrong or since removed account). A new customer may still see
+            # this PC's Tally serial and register; who may pair is decided after sign-in (PairView), and the reservation stays.
+            cache.set(f"presence-enrollment:{digest(fp)}", row.pk, 900)
+            return Response({"paired": True})
         # No account yet: the proof holder's current browser is the one that shows the serial (storage cleared, other browser).
         row.browser_device = fp
         row.save(update_fields=["browser_device"])
