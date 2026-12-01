@@ -79,6 +79,7 @@ class ProductLicense(models.Model):
     display_activation_key = models.CharField(max_length=100, blank=True)
     display_activation_key_suffix = models.CharField(max_length=12, blank=True)
     licensed_gstin = models.CharField(max_length=15)
+    company_restricted = models.BooleanField(default=False)  # True: import only for licensed_gstin; False: serial-based, any company
     licensed_tally_serial = models.CharField(max_length=64)
     plan = models.CharField(max_length=50, default="Professional")
     allowed_devices = models.PositiveSmallIntegerField(default=1)

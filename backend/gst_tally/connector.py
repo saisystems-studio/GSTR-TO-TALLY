@@ -59,7 +59,8 @@ def verified(agent):
                 and agent.device.status == LicensedDevice.ACTIVE
                 and agent.detected_serial and agent.detected_company_gstin
                 and agent.detected_serial == agent.device.license.licensed_tally_serial
-                and agent.detected_company_gstin == agent.device.license.licensed_gstin)
+                and (not agent.device.license.company_restricted
+                     or agent.detected_company_gstin == agent.device.license.licensed_gstin))
 
 
 def find_agent(user, device_fingerprint):
