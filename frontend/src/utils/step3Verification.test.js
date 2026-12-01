@@ -51,3 +51,12 @@ test('a failed mandatory server check can never be turned green by a paired Conn
     assert.equal(step3Complete(r, { paired: true }), false)
   }
 })
+
+test('mismatching GSTIN or disconnected Tally is never step3Complete; matching connected result is', async () => {
+  const { step3Complete } = await import('./step3Verification.js')
+  const ok = { ready: true, tally_connected: true, company: { gstin_match: true }, tally_license: { match: true }, product: { allowed: true },
+               device: { authorized: true, limit_allowed: true }, errors: [] }
+  assert.equal(step3Complete(ok, null), true)
+  assert.equal(step3Complete({ ...ok, company: { gstin_match: false }, ready: false, errors: [{ code: 'COMPANY_GSTIN_MISMATCH' }] }, null), false)
+  assert.equal(step3Complete({ ...ok, tally_connected: false, ready: false, errors: [{ code: 'TALLY_NOT_CONNECTED' }] }, null), false)
+})
