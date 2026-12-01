@@ -540,12 +540,21 @@ def verify_license_snapshot(
     )
 
 
+def _tally_company_connected(connection):
+    """Fresh Tally read says a company is open and its GSTIN is readable. The Connector snapshot's `can_import` also folds in the
+    pairing/device/licence record (checked separately below), so using it here reported a matching GSTIN as COMPANY_GSTIN_MISMATCH
+    and a paired Connector as "pairing pending"."""
+    if not connection.get("read_connected"):
+        return False
+    return bool(connection.get("can_import") or (connection.get("company_open") and normalize_gstin(connection.get("company_gstin") or connection.get("gstin"))))
+
+
 def _nexus_pre_import(*, connection, reading, source_gstin, user, fingerprint, device_name):
     """Step 3 for a Nexus-linked session. Nexus is the licensing authority: the account's Tally serial
     (its User ID), license state and device binding come from the verified Nexus link, never from a
     local ProductLicense row. Nothing is created, transferred or modified in the local license tables,
     so a legacy local account holding the same serial is left exactly as it is."""
-    connected = bool(connection.get("read_connected") and connection.get("can_import"))
+    connected = _tally_company_connected(connection)
     current_gstin = normalize_gstin(connection.get("company_gstin"))
     company_name = connection.get("company_name", "")
     company_match = bool(connected and source_gstin and source_gstin == current_gstin)
@@ -625,7 +634,7 @@ def pre_import_security_check(batch, user, device_fingerprint="", device_name=""
         connection = snapshot(find_agent(user, device_fingerprint))
     else:
         connection = step3_connection_check(client=client)
-    connected = bool(connection.get("read_connected") and connection.get("can_import"))
+    connected = _tally_company_connected(connection)
     source_gstin = normalize_gstin(batch.company_gstin)
     current_gstin = normalize_gstin(connection.get("company_gstin"))
     company_name = connection.get("company_name", "")
