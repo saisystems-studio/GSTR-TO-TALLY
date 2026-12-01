@@ -11,7 +11,8 @@ from django.test import TestCase, override_settings
 from django.utils import timezone
 from rest_framework.test import APIClient
 
-from gst_tally.models import GSTImportBatch, LocalTallyAgent, LocalTallyJob
+from gst_tally import connector
+from gst_tally.models import ConnectorEnrollment, GSTImportBatch, LocalTallyAgent, LocalTallyJob, ProductLicense
 from gst_tally.services.product_license import pre_import_security_check
 from nexus_auth.models import NexusLink
 
@@ -137,3 +138,110 @@ class TwoPcTests(TestCase):
         self.pc(first, "pc-one", "111111111", "33AAAAA0000A1Z5")
         result = self.step3(second, "pc-two", "33AAAAA0000A1Z5")[1]
         self.assertEqual((result["ready"], result["detected_tally_serial"]), (False, ""))
+
+    def enrolled(self, name):
+        return self.public.post(A + "enroll/", {"installation_id": str(uuid.uuid4()), "poll_hash": sha(name + "-poll"),
+                                                "proof_hash": sha(name + "-proof")}, format="json").json()["enrollment_id"]
+
+    def pair(self, user, name, eid, device):
+        web = APIClient()
+        web.force_authenticate(user)
+        return web.post(A + "pair/", {"enrollment_id": eid, "proof": name + "-proof"}, format="json", HTTP_X_DEVICE_ID=device)
+
+    def claim(self, name, eid, serial="111111111"):
+        return self.public.post(A + "enroll/claim/", {
+            "enrollment_id": eid, "poll_secret": name + "-poll", "token": sha(name), "tally_reachable": True,
+            "tally_serial": serial, "company_gstin": "33AAAAA0000A1Z5", "companies_open": 1}, format="json")
+
+    def transfer(self, user, old, new):
+        """What the Nexus sign-in/Activate User flow leaves behind after a confirmed transfer."""
+        NexusLink.objects.filter(user=user, client_device_id=old).update(revoked_reason="device_replaced", token_enc="")
+        NexusLink.objects.create(user=user, nexus_user_id=user.username[6:], client_device_id=new, token_enc="x",
+                                 license={"authorized": True}, lease_until=timezone.now() + timedelta(days=1))
+
+    def test_authorised_current_device_pairs(self):
+        user = self.account("700000001", "pc-one")
+        eid = self.enrolled("c")
+        self.assertEqual(self.pair(user, "c", eid, "pc-one").status_code, 200)
+        self.assertEqual(self.claim("c", eid).status_code, 200)
+
+    def test_another_authorised_device_is_not_enough_to_pair(self):
+        user = self.account("700000001", "pc-one")
+        eid = self.enrolled("c")
+        r = self.pair(user, "c", eid, "pc-two")
+        self.assertEqual((r.status_code, r.json()["code"], r.json()["reason_code"]), (403, "DEVICE_NOT_AUTHORIZED", "DEVICE_TRANSFER_REQUIRED"))
+        self.assertIsNone(ConnectorEnrollment.objects.get(enrollment_id=eid).owner_id)
+        self.assertEqual(self.claim("c", eid).json()["reason_code"], "SIGN_IN_REQUIRED")
+        self.assertFalse(LocalTallyAgent.objects.exists())
+
+    def test_claim_checks_the_paired_device_and_completes_after_the_nexus_transfer(self):
+        user = self.account("700000001", "pc-one")
+        eid = self.enrolled("c")
+        ConnectorEnrollment.objects.update(owner=user, browser_device="pc-two")   # reserved before this check existed
+        r = self.claim("c", eid)
+        self.assertEqual((r.status_code, r.json()["reason_code"]), (202, "DEVICE_TRANSFER_REQUIRED"))
+        self.assertFalse(LocalTallyAgent.objects.exists() or ProductLicense.objects.exists())
+        self.transfer(user, "pc-one", "pc-two")
+        self.assertEqual(self.claim("c", eid).status_code, 200)
+
+    def test_device_transfer_moves_pairing_to_the_new_pc_with_the_same_serial(self):
+        user = self.account("700000001", "pc-one")
+        self.pc(user, "pc-one", "111111111", "33AAAAA0000A1Z5")
+        eid = self.enrolled("n")
+        self.assertEqual(self.pair(user, "n", eid, "pc-two").status_code, 403)
+        self.transfer(user, "pc-one", "pc-two")
+        self.pc(user, "pc-two", "111111111", "33AAAAA0000A1Z5")
+        self.assertTrue(self.step3(user, "pc-two", "33AAAAA0000A1Z5")[1]["ready"])
+        self.assertIn("DEVICE_NOT_AUTHORIZED", [e["code"] for e in self.step3(user, "pc-one", "33AAAAA0000A1Z5")[1]["errors"]])
+        self.assertEqual(self.pair(user, "n", eid, "pc-one").status_code, 403)   # the replaced PC cannot pair again
+
+    def relink(self, user, agent, device):
+        web = APIClient()
+        web.force_authenticate(user)
+
+        def send(body):
+            return web.post(A + "relink/", body, format="json", HTTP_X_DEVICE_ID=device)
+        challenge = send({}).json()["challenge"]
+        return send({"challenge": challenge, "agent_id": agent.pk, "signature": connector.link_signature(agent, "relink", challenge)})
+
+    def test_relink_and_account_switch_need_the_current_device(self):
+        first, second = self.account("700000001", "pc-one"), self.account("700000002", "pc-two")
+        self.pc(first, "pc-one", "111111111", "33AAAAA0000A1Z5")
+        agent = LocalTallyAgent.objects.get()
+        for user, device in ((second, "pc-one"), (first, "pc-two")):   # licensed, but on another device
+            r = self.relink(user, agent, device)
+            self.assertEqual((r.status_code, r.json()["code"]), (403, "DEVICE_NOT_AUTHORIZED"))
+            self.assertNotIn("switch_ticket", r.json())
+        agent.refresh_from_db()
+        self.assertEqual(agent.browser_device, "pc-one")
+        self.assertEqual(self.relink(first, agent, "pc-one").status_code, 200)
+        r = self.relink(second, agent, "pc-two")   # this device is authorised for the second account
+        self.assertEqual((r.status_code, r.json()["can_switch"]), (409, True))
+
+    def test_unauthorised_device_cannot_take_over_or_retry_a_pending_pairing(self):
+        first, second = self.account("700000001", "pc-one"), self.account("700000002", "pc-two")
+        eid = self.enrolled("c")
+        self.assertEqual(self.pair(first, "c", eid, "pc-one").status_code, 200)
+        self.assertEqual(self.pair(second, "c", eid, "pc-one").status_code, 403)
+        NexusLink.objects.filter(user=first).update(revoked_reason="device_replaced")
+        self.assertEqual(self.pair(first, "c", eid, "pc-one").status_code, 403)   # not even the idempotent retry
+
+    def test_mirror_licences_never_stand_in_for_device_authorisation(self):
+        user = self.account("700000001", "pc-one")
+        self.pc(user, "pc-one", "111111111", "33AAAAA0000A1Z5")
+        self.assertTrue(connector.serial_authorized(user, "111111111", "pc-one"))
+        self.assertFalse(connector.serial_authorized(user, "111111111", "pc-two"))
+        self.assertFalse(connector.serial_authorized(user, "111111111"))
+
+    def test_local_product_license_keeps_its_serial_restriction(self):
+        user = get_user_model().objects.create_user("local")
+        ProductLicense.objects.create(customer=user, activation_key_hash="a" * 64, licensed_gstin="33AAAAA0000A1Z5",
+                                      licensed_tally_serial="555555555", status="ACTIVE", allowed_devices=1)
+        eid = self.enrolled("c")
+        self.assertEqual(self.pair(user, "c", eid, "any-browser").status_code, 200)
+        self.assertEqual(self.claim("c", eid, "111111111").status_code, 202)
+        self.assertEqual(self.claim("c", eid, "555555555").status_code, 200)
+        robot = APIClient()
+        robot.credentials(HTTP_X_TALLY_AGENT_TOKEN=sha("c"))
+        self.assertTrue(self.beat(robot, "555555555", "33AAAAA0000A1Z5")["verified"])
+        self.assertFalse(self.beat(robot, "111111111", "33AAAAA0000A1Z5")["verified"])
