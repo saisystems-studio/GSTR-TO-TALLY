@@ -175,10 +175,10 @@ class PartyMasterFieldTests(SimpleTestCase):
         self.assertEqual(reg.findtext("GSTIN"), "33ABFFA3666C1ZU")
         self.assertNotEqual(reg.findtext("GSTIN"), "33AAACY4945P1ZS")
 
-    def test_party_dated_details_start_at_financial_year_not_later_invoice_date(self):
+    def test_party_dated_details_start_at_books_date_not_later_invoice_date(self):
         """A later invoice date must not make Tally hide party GST details from
         the currently open April period during import verification."""
-        xml = ET.fromstring(build_master({**self._yuvraj_master(), "applicable_from": "2025-04-30"}))
+        xml = ET.fromstring(build_master({**self._yuvraj_master(), "applicable_from": "2025-04-30", "company_books_from": "2025-04-01"}))
 
         self.assertEqual(xml.findtext(".//LEDGSTREGDETAILS.LIST/APPLICABLEFROM"), "20250401")
         self.assertEqual(xml.findtext(".//LEDMAILINGDETAILS.LIST/APPLICABLEFROM"), "20250401")

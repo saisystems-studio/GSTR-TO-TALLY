@@ -38,6 +38,8 @@ from .odbc import (
     odbc_company_period,
     odbc_company_status,
     odbc_existing_masters,
+    read_books_from,
+    read_open_period,
     verify_tally_company,
 )
 from .mappings import correction_key, normalized_vouchers
@@ -1211,9 +1213,12 @@ def _verify_master_properties(master, actual):
         # repaired. Comparing against the FY-start we'd write today catches both
         # that case and the older invoice-date-based masters written before it.
         if "gst_applicable_from" in actual:
-            expected_applicable_from = _applicable_from(master)
+            try:
+                expected_applicable_from = _applicable_from(master)
+            except ValueError:
+                expected_applicable_from = ""   # unknown: nothing to compare, never assumed
             actual_applicable_from = str(actual.get("gst_applicable_from") or "")
-            if actual_applicable_from != expected_applicable_from:
+            if expected_applicable_from and actual_applicable_from != expected_applicable_from:
                 warnings.append(
                     f"Applicable From expected {expected_applicable_from}, actual {actual_applicable_from or '-'}"
                 )
@@ -1513,10 +1518,11 @@ def _period_payload(vouchers, period):
     # The live Alt+F2 period (if Tally reported one) defines the open financial year, not the books-beginning date.
     start = period.get("period_from") or period.get("books_from") or period.get("financial_year_from")
     end = period.get("ending_at")
-    # Only a live-detected start may imply its financial-year end; a books-beginning date never does.
-    if start and not end and period.get("period_from"):
-        end = financial_year_details(start)["end"]
-    tally_fy = financial_year_details(start)
+    # An end Tally did not report stays unknown; it is never assumed. The label comes from the reported period itself.
+    if period.get("period_from") and end:
+        tally_fy = {"label": f"{start.year}-{str(end.year)[-2:]}" if end.year != start.year else str(start.year)}
+    else:
+        tally_fy = financial_year_details(start)
     return {
         "source_min_invoice_date": source["min_invoice_date"],
         "source_max_invoice_date": source["max_invoice_date"],
@@ -2314,6 +2320,15 @@ def _mock_master_properties(master, actual):
     return {**expected, **actual}
 
 
+def _existing_dates(actual):
+    """Dates a ledger already has in Tally, so a repair updates that entry instead of adding to or moving its history."""
+    actual = actual or {}
+    iso = lambda v: f"{v[:4]}-{v[4:6]}-{v[6:8]}" if len(str(v or "")) == 8 and str(v).isdigit() else ""
+    return {"existing_applicable_from": iso(actual.get("gst_applicable_from")),
+            "existing_registration_from": iso(actual.get("registration_applicable_from")),
+            "existing_mailing_from": iso(actual.get("mailing_applicable_from"))}
+
+
 def _master_not_attempted(master, reason):
     return {**master, "ledger_name": master["name"], "status": "Failed", "action": "not_attempted", "verified": False,
             "message": f"Not attempted: {reason}", "verification": {"valid": False, "reason": str(reason)},
@@ -2356,6 +2371,13 @@ def _ensure_master_rows(masters, target_name, client, progress=None):
                 f"Master lookup unavailable; create-or-reuse mode will be used. ODBC: {odbc_exc}; HTTP: {http_exc}"
             )
     if _is_relay(client):
+        try:
+            books_from = read_books_from(client, target_name)
+        except TallyConnectionError as exc:
+            return [_master_not_attempted(m, exc) for m in masters], [str(exc)]
+        for master in masters:
+            if master.get("master_type") in {"Sales", "Purchase", "Party"}:
+                master["company_books_from"] = books_from
         normalized = {normalize_ledger_key(raw): raw for raw in existing_names.values()}
         missing = list({m["name"].casefold(): m for m in masters
                         # The GSTIN is a party's identity: one already in this company is never created again under another name.
@@ -2471,9 +2493,9 @@ def _ensure_master_rows(masters, target_name, client, progress=None):
                 # differently. Every other master type keeps the original
                 # behavior: repair targets and renames to matched_raw as-is.
                 repair = (
-                    {**master, "action": "Alter", "existing_name": matched_raw}
+                    {**master, "action": "Alter", "existing_name": matched_raw, **_existing_dates(actual_properties)}
                     if gstin
-                    else {**master, "name": matched_raw, "action": "Alter"}
+                    else {**master, "name": matched_raw, "action": "Alter", **_existing_dates(actual_properties)}
                 )
                 try:
                     response = _write_master(client, repair, target_name)
@@ -3518,6 +3540,11 @@ def import_batch(batch, client=None, progress_callback=None, should_pause_callba
             "books_from": None,
             "error": str(exc),
         }
+    if _is_relay(client):
+        # The period open in Tally at this moment decides; a run never starts on a missing, remembered or assumed period.
+        stage("Reading the open period from Tally")
+        period["period_from"], period["ending_at"] = read_open_period(client, target_name)
+        period["books_from"] = read_books_from(client, target_name)
     outside_period_ids = set()
     period_info = _period_payload(vouchers, period)
     # A batch spanning more than one source financial year is no longer a
@@ -3535,18 +3562,25 @@ def import_batch(batch, client=None, progress_callback=None, should_pause_callba
     }
     if period_info["multiple_financial_years"] and current_fy:
         current_fy_vouchers, other_fy_vouchers = [], []
+        live_period = (period.get("period_from"), period.get("ending_at"))
+        positions = {}
         for voucher in vouchers:
             label = _voucher_financial_year_label(voucher)
-            (
-                other_fy_vouchers
-                if (label and label != current_fy)
-                else current_fy_vouchers
-            ).append(voucher)
+            if all(live_period):   # the actual open period, whatever its length or start month
+                position = _invoice_date_position(voucher.get("invoice_date"), period.get("books_from"), *live_period)
+                outside = bool(position)
+                positions[id(voucher)] = position[1] if position else ""
+            else:
+                outside = bool(label and label != current_fy)
+            (other_fy_vouchers if outside else current_fy_vouchers).append(voucher)
         if other_fy_vouchers:
             fy_mismatch_results = [
-                _financial_year_mismatch_result(
-                    voucher, _voucher_financial_year_label(voucher), current_fy
-                )
+                {
+                    **_financial_year_mismatch_result(
+                        voucher, _voucher_financial_year_label(voucher), current_fy
+                    ),
+                    **({"reason": positions[id(voucher)]} if positions.get(id(voucher)) else {}),
+                }
                 for voucher in other_fy_vouchers
             ]
             vouchers = current_fy_vouchers
@@ -3559,12 +3593,14 @@ def import_batch(batch, client=None, progress_callback=None, should_pause_callba
     required_period = period_info["source_financial_years"] and financial_year_details(
         period_info["required_period_from"]
     )
+    if period.get("period_from") and period.get("ending_at"):
+        required_period = {"start": period["period_from"], "end": period["ending_at"], "label": current_fy}
     books_from = period.get("books_from")
     # GST history must begin on the company's books date, not on each invoice
     # date; otherwise a later stale history row can remain the effective 0% row.
     if books_from:
         for master in masters:
-            if master.get("master_type") in {"Sales", "Purchase"}:
+            if master.get("master_type") in {"Sales", "Purchase", "Party"}:
                 master["company_books_from"] = books_from
     source_min = period_info.get("source_min_invoice_date")
     if books_from and source_min and source_min < books_from:
@@ -4047,9 +4083,9 @@ def import_batch(batch, client=None, progress_callback=None, should_pause_callba
                 # original behavior: repair targets and renames to
                 # matched_raw as-is.
                 repair = (
-                    {**master, "action": "Alter", "existing_name": matched_raw}
+                    {**master, "action": "Alter", "existing_name": matched_raw, **_existing_dates(actual_properties)}
                     if gstin
-                    else {**master, "name": matched_raw, "action": "Alter"}
+                    else {**master, "name": matched_raw, "action": "Alter", **_existing_dates(actual_properties)}
                 )
                 response = _write_master(client, repair, target_name)
                 refreshed = ledger_details(repair["name"], target_name, client)

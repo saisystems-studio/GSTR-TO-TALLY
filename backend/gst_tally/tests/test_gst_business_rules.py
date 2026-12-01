@@ -104,7 +104,7 @@ class PartyMasterPayloadTests(SimpleTestCase):
     Creditors, Regular/Unregistered registration, and Country/Pincode set."""
 
     def party_master(self, group, registration_type, gstin=""):
-        return {"master_type": "Party", "name": "AAKASH CONSTRUCTION", "group": group,
+        return {"company_books_from": date(2023, 4, 1), "master_type": "Party", "name": "AAKASH CONSTRUCTION", "group": group,
                 "gstin": gstin, "state": "Tamil Nadu", "pincode": "625001",
                 "registration_type": registration_type}
 
@@ -278,6 +278,7 @@ class TaxableAccountLedgerMasterTests(SimpleTestCase):
             "supply_type": "Goods",
             "action": action,
             "applicable_from": applicable_from,
+            "company_books_from": date(2023, 4, 1),   # as read from Tally; nothing is assumed without it
         }
 
     def _xml_ledger(self, name, group, rate, action="Create", applicable_from=""):
@@ -537,13 +538,12 @@ class TaxableAccountLedgerMasterTests(SimpleTestCase):
         self.assertFalse(verification["valid"])
         self.assertIn("GST Rate Details expected 'Specify Details Here'", verification["reason"])
 
-    def test_taxable_account_master_uses_financial_year_start_even_when_invoice_date_is_later(self):
+    def test_taxable_account_master_uses_the_books_date_even_when_invoice_date_is_later(self):
         # A fixed historical date (e.g. GST's 1-Jul-2017 national rollout) is
         # *rejected* by live TallyPrime as not-yet-effective when it predates the
         # company's own books-from date -- Tally accepts and stores it (ALTERED=1,
-        # no error) but still shows 0% in the ledger screen. The financial-year
-        # start of the voucher date is always within the company's operative
-        # range, so it's the only anchor that's both gap-free and accepted.
+        # no error) but still shows 0% in the ledger screen. The company's own
+        # books-beginning date, read from Tally, is gap-free and accepted.
         ledger = self._xml_ledger("GST Purchase 5%", "Purchase Accounts", "5",
                                   applicable_from="2025-04-04")
         message = build_json_master(
@@ -551,8 +551,8 @@ class TaxableAccountLedgerMasterTests(SimpleTestCase):
                          applicable_from="2025-04-04"), "Company D"
         )["tallymessage"][0]
 
-        self.assertEqual(ledger.findtext(".//GSTDETAILS.LIST/APPLICABLEFROM"), "20250401")
-        self.assertEqual(message["gstdetails"][0]["applicablefrom"], "20250401")
+        self.assertEqual(ledger.findtext(".//GSTDETAILS.LIST/APPLICABLEFROM"), "20230401")
+        self.assertEqual(message["gstdetails"][0]["applicablefrom"], "20230401")
 
     def test_ledger_details_fetches_nested_gst_rate_history_and_popup_rates(self):
         class Client:
