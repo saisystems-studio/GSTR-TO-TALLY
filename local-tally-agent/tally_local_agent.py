@@ -33,7 +33,7 @@ CONFIG_PATH = APP_DIR / 'credentials.dat'
 TALLY_URL = 'http://127.0.0.1:9000'
 API_PREFIX = '/api/gst-tally/local-agent/'
 HEALTH_PORT = 47831
-CONNECTOR_VERSION = '1.2.3'
+CONNECTOR_VERSION = '1.2.4'
 PROTOCOL_VERSION = 2   # /health exposes version, protocol and server.origin from this level
 class HealthState(TypedDict):
     paired: bool
@@ -260,13 +260,40 @@ def api(origin, path, payload=None, token=''):
         return response.status, json.loads(bounded_read(response).decode() or '{}')
 
 
-def tally_post(body, headers=None, timeout=30):
+TALLY_LOCK = threading.Lock()   # Tally is single-threaded: exactly one in-flight request from this Connector, ever.
+TALLY_STATE = {'last_ok': 0.0, 'last_fail': 0.0}
+
+
+class TallyBusy(OSError):
+    pass
+
+
+def tally_post(body, headers=None, timeout=30, wait_for_slot=True):
     deadline = time.monotonic() + timeout
+    # Heartbeat and job execution used to hit Tally concurrently; a wedged/slow Tally then accumulated a backlog of queued
+    # connections (CLOSE_WAIT on port 9000) that outlived every client timeout. Now requests are strictly serialised, and the
+    # time spent waiting for the slot counts against the same deadline.
+    if not TALLY_LOCK.acquire(timeout=max(0.0, timeout) if wait_for_slot else 0):
+        raise TallyBusy('Tally is busy with another request.')
+    try:
+        return _tally_post_locked(body, headers, deadline, timeout)
+    finally:
+        TALLY_LOCK.release()
+
+
+def _tally_post_locked(body, headers, deadline, timeout):
+    timeout = max(1.0, deadline - time.monotonic())
     request = urllib.request.Request(TALLY_URL, data=body,
         headers=headers or {'Content-Type': 'application/xml; charset=utf-8'}, method='POST')
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
-    with opener.open(request, timeout=min(timeout, 30)) as response:
-        return bounded_read(response, deadline)
+    try:
+        with opener.open(request, timeout=min(timeout, 30)) as response:
+            raw = bounded_read(response, deadline)
+        TALLY_STATE['last_ok'] = time.monotonic()
+        return raw
+    except Exception:
+        TALLY_STATE['last_fail'] = time.monotonic()
+        raise
 
 
 GSTIN_RE = re.compile(r'[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]')
@@ -305,7 +332,7 @@ def _tally_json_object(company_name, subtype, object_id):
     body = {'static_variables': [{'name': 'svExportFormat', 'value': 'jsonex'}, {'name': 'svCurrentCompany', 'value': company_name}], 'fetch_list': ['*']}
     headers = {'Content-Type': 'application/json', 'version': '1', 'tallyrequest': 'Export', 'type': 'Object',
                'subtype': subtype, 'id': object_id, 'detailed-response': 'Yes'}
-    payload = json.loads(tally_post(json.dumps(body, ensure_ascii=False, separators=(',', ':')).encode(), headers).decode('utf-8-sig', 'replace'))
+    payload = json.loads(tally_post(json.dumps(body, ensure_ascii=False, separators=(',', ':')).encode(), headers, timeout=8, wait_for_slot=False).decode('utf-8-sig', 'replace'))
     rows = payload.get('tallymessage', []) if isinstance(payload, dict) else []
     return rows
 
@@ -337,7 +364,7 @@ def read_company_gstins_via_json(company_name, state=''):
 def read_tally_identity(expected_gstin=''):
     result: dict[str, Any] = {'tally_reachable': False, 'company_name': '', 'company_gstin': '', 'tally_serial': ''}
     try:
-        raw = tally_post(build_company_query_xml())
+        raw = tally_post(build_company_query_xml(), timeout=8, wait_for_slot=False)
         result['tally_reachable'] = True
         root = ET.fromstring(raw)
         companies = [c for c in root.iter('COMPANY') if c.get('NAME') or c.findtext('NAME')]  # skip the <CMPINFO><COMPANY>n</COMPANY> counter
@@ -375,7 +402,7 @@ def read_tally_identity(expected_gstin=''):
         logging.info('Tally company identity is unavailable or incomplete.')
     # License discovery must work even with no usable company response.
     try:
-        serial = ET.fromstring(tally_post(build_license_query_xml()))
+        serial = ET.fromstring(tally_post(build_license_query_xml(), timeout=8, wait_for_slot=False))
         if serial.findtext('.//HEADER/STATUS') == '1':
             result['tally_serial'] = (serial.findtext('.//DATA/RESULT') or serial.findtext('.//RESULT') or '').strip()
     except (OSError, ValueError, urllib.error.URLError, ET.ParseError):
@@ -396,7 +423,7 @@ def read_license_meta():
     included; unsupported parameters are skipped (never guessed). Experimental: see docs."""
     def param(name):
         try:
-            root = ET.fromstring(tally_post(build_license_query_xml(name)))
+            root = ET.fromstring(tally_post(build_license_query_xml(name), timeout=8, wait_for_slot=False))
             if root.findtext('.//HEADER/STATUS') == '1':
                 return (root.findtext('.//DATA/RESULT') or root.findtext('.//RESULT') or '').strip()
         except (OSError, ValueError, urllib.error.URLError, ET.ParseError):
@@ -530,7 +557,7 @@ def enroll(origin, config):
         save_private(CONFIG_PATH, config)
 
 
-HB = {'lock': threading.Lock(), 'busy': False, 'identity': None, 'health': None, 'health_at': 0.0}
+HB = {'lock': threading.Lock(), 'busy': False, 'identity': None, 'identity_at': 0.0, 'health': None, 'health_at': 0.0}
 
 
 def heartbeat_loop(origin, config):
@@ -544,10 +571,12 @@ def heartbeat_loop(origin, config):
                     busy, identity = HB['busy'], HB['identity']
                 if not busy or identity is None:
                     identity = read_tally_identity(scope['company_gstin'])
+                    if not identity.get('tally_reachable') and TALLY_LOCK.locked() and HB['identity']:
+                        identity = HB['identity']   # a job holds the single Tally slot: not an outage, keep the last real identity
                     if identity.get('tally_serial') and time.time() - LICENSE_META_CACHE.get('at', 0) > 60:
                         LICENSE_META_CACHE.update(at=time.time(), meta=read_license_meta())
                     with HB['lock']:
-                        HB['identity'] = identity
+                        HB['identity'], HB['identity_at'] = identity, time.monotonic()
                 _, health = api(origin, API_PREFIX+'heartbeat/', {**identity, **(LICENSE_META_CACHE.get('meta') or {})}, token)
                 with HB['lock']:
                     HB['health'], HB['health_at'] = health, time.monotonic()
@@ -602,7 +631,9 @@ def run(origin):
                                 HB['busy'] = True
                             try:
                                 job_gstin = ((job.get('scope') or {}).get('company_gstin') or scope['company_gstin'])
-                                identity = read_tally_identity(job_gstin)
+                                with HB['lock']:
+                                    cached = HB['identity'] if time.monotonic() - HB['identity_at'] < 20 else None
+                                identity = cached if cached and cached.get('company_gstin') == job_gstin else read_tally_identity(job_gstin)
                                 result = execute_job(job, scope, identity)
                             finally:
                                 with HB['lock']:

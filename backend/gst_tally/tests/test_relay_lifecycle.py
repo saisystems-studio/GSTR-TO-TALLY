@@ -94,3 +94,18 @@ class RelayLifecycleTests(ConnectorTests):
         self.assertEqual((r['license_available'], r['serial_number'], r['edition'], r['license_administrator']), (True, '123456', 'Silver', 'a@b.co'))
         self.assertEqual(r['tally_software_services'], '')       # TSS is never inferred
         self.assertEqual(LocalTallyJob.objects.count(), 0)        # no relay round trips
+
+
+class UnresponsiveTallyBreakerTests(RelayLifecycleTests):
+    def test_repeated_read_timeouts_open_a_breaker_that_stops_cascading_requests(self):
+        from django.core.cache import cache
+        from gst_tally.models import LocalTallyJob
+        from gst_tally.tally.client import TallyConnectionError
+        cache.clear()
+        self.heartbeat()
+        cache.set(f"agent-tally-unresponsive:{self.agent.id}", 2, 90)
+        before = LocalTallyJob.objects.count()
+        with self.assertRaises(TallyConnectionError) as ctx:
+            LocalAgentTallyClient(self.agent, self.batch).post("<ENVELOPE><HEADER><TALLYREQUEST>Export Data</TALLYREQUEST></HEADER></ENVELOPE>")
+        self.assertIn("UNRESPONSIVE", str(getattr(ctx.exception, "code", "")) + str(ctx.exception.args))
+        self.assertEqual(LocalTallyJob.objects.count(), before)   # nothing queued behind a wedged Tally
