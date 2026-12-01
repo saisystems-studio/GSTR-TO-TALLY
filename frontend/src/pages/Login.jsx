@@ -35,6 +35,8 @@ let detectInFlight = null
 // Pairing is attempted ONCE per enrollment per page load (success or failure): a 400 is never retried, and React
 // StrictMode's double effects / poll ticks cannot re-send it. A 429 starts a cooldown during which NO request is sent.
 const pairAttempted = new Set()
+const pairRejected = new Map()   // enrollment -> server's reason: never re-sent automatically, only by a Retry click or for a new enrollment
+const permanentRejection = error => error?.status >= 400 && error.status < 500 && ![408, 429].includes(error.status)
 let throttledUntil = 0
 const throttledResult = () => {
   const seconds = Math.max(1, Math.ceil((throttledUntil - Date.now()) / 1000))
@@ -69,10 +71,12 @@ async function detectWithHealth(health, blocked = false) {
       pairAttempted.add(id)
       try { await nexus.pairConnector(id, health.enrollment.proof) } catch (error) {
         if (noteThrottle(error)) return throttledResult()
-        pairAttempted.delete(id)   // a failed pairing must be retryable on the next Retry, never a permanent dead end
+        if (permanentRejection(error)) pairRejected.set(id, error.message)
+        else pairAttempted.delete(id)   // network or server fault: the next check may try again
         pairFailure = error.message || 'Connector pairing failed.'
       }
     }
+    pairFailure = pairFailure || pairRejected.get(id) || ''
   }
   let result
   try { result = await nexus.detectTallySerial() } catch (error) {
@@ -431,7 +435,7 @@ export default function Login({ onLogin, notice }) {
               {!tally.detected && tally.code === 'awaiting_server' && <p className="serial-local" role="status">Detected locally. Not yet verified by the server.</p>}
             </Field>}
             {nexusOn && !tally.detected && <p className="auth-switch serial-actions">
-              <button type="button" onClick={detectSerial} disabled={cooldown > 0}>{cooldown > 0 ? `Retry in ${cooldown}s` : 'Retry'}</button>
+              <button type="button" onClick={() => { pairAttempted.clear(); pairRejected.clear(); detectSerial() }} disabled={cooldown > 0}>{cooldown > 0 ? `Retry in ${cooldown}s` : 'Retry'}</button>
               {!tally.connector_running && installStarted && <span className="serial-install-hint">Run the installer, then keep this page open — it will detect TallyPrime automatically.</span>}
             </p>}
             {!nexusOn && <PasswordField label="Password" name="password" value={register.password} visible={showPassword} onVisible={() => setShowPassword(value => !value)} onChange={updateRegister} error={errors.password} autoComplete="new-password" icon={<LockIcon />} />}

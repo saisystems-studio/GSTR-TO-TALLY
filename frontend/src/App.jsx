@@ -88,8 +88,8 @@ function CustomerApp() {
     const value = String(window.location.hash || '').match(/^#connector=([^\.]+)\.(.+)$/)
     if (!value) return
     pairConnectorEnrollment({ enrollmentId: value[1], proof: value[2] })
-      .then(() => { window.history.replaceState({}, '', window.location.pathname + window.location.search) })
-      .catch(() => {})
+      .catch(() => {})   // shown by the Connect Tally panel; the link is used once, never re-sent on reload
+      .finally(() => { window.history.replaceState({}, '', window.location.pathname + window.location.search) })
   }, [authState.status])
 
   // Mirrors the existing 'gst-session-expired' listener above -- any
