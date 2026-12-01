@@ -1,8 +1,8 @@
 ﻿param(
     [string]$PythonExe = "python",
     [Parameter(Mandatory = $true)][string]$Origin,
-    [string]$Version = "1.0.0",
-    [string]$InstallerBaseName = "SaiInfosys-GSTR2Tally-Setup",
+    [string]$Version = "1.3.3",
+    [string]$InstallerBaseName = "GSTR2Tally_Connector_Setup",
     [switch]$DevLoopback,
     [string]$InnoSetupCompiler = ""
 )
