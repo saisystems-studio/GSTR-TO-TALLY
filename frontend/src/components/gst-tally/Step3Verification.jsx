@@ -48,10 +48,10 @@ export default function Step3Verification({ companyInfo, companyResult, licenseR
   }
   useEffect(() => { setVisible(true); setTransferDismissed(false) }, [licenseResult, companyResult])
   const needsPick = companyInfo?.error === 'MULTIPLE_COMPANY_GSTINS' && !companyResult
-  if (!licenseResult && !needsPick) return null
   const complete = step3Complete(licenseResult, local) && companyResult?.company_details_saved === true && companyResult?.company_verified === true
   // Fresh verification passed on every mandatory row (Tally connected, correct company/GSTIN, licence, product limit, paired): go to
   // Step 4 once per verification result. Genuine failures never reach this branch; a failed Step 4 start is not auto-retried in a loop.
+  // ALL hooks stay above the early return below (Rules of Hooks): returning first changed the hook count between renders (React #310).
   const autoAdvanced = useRef(null)
   useEffect(() => {
     if (!complete || confirmDone || confirmLoading || confirmError || !onConfirmMasters) return
@@ -59,6 +59,7 @@ export default function Step3Verification({ companyInfo, companyResult, licenseR
     autoAdvanced.current = licenseResult
     onConfirmMasters()
   }, [complete, confirmDone, confirmLoading, confirmError, licenseResult, onConfirmMasters])
+  if (!licenseResult && !needsPick) return null
   const rows = licenseResult ? step3Rows(licenseResult, local) : []
   const errors = [...(licenseResult?.errors || [])]
   if (licenseResult && !pairingState(licenseResult, local).ok) errors.push({ code: 'CONNECTOR_NOT_PAIRED', message: pairingState(licenseResult, local).detail + '. Keep the Connector running, sign in, then Retry Verification.' })
