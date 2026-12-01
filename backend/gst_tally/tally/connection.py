@@ -410,10 +410,10 @@ def existing_masters(client=None):
     return names, gstins
 
 
-def bulk_masters(client):
-    """Every ledger/stock item/unit in three single-type reads: names, GSTIN index and ledger properties."""
+def bulk_masters(client, object_types=MASTER_QUERY_TYPES):
+    """Every ledger/stock item/unit, one read per type: names, GSTIN index and ledger properties."""
     names, gstins, details = {}, {}, {}
-    for object_type in MASTER_QUERY_TYPES:
+    for object_type in object_types:
         result = parse_master_query_response(client.post(build_ledger_query_xml(object_type)))
         if not result["query_valid"]:
             raise TallyConnectionError("TALLY_MASTER_QUERY_FAILED", result["reason"])

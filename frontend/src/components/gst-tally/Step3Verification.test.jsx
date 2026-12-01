@@ -32,6 +32,15 @@ test('a re-created verification result never fires another prepare request', asy
   expect(onConfirmMasters).toHaveBeenCalledTimes(1)
 })
 
+test('preparation progress and then the exact error are shown', async () => {
+  const base = { companyInfo: null, confirmDone: false, onSelectGstin: () => {}, onConfirmMasters: () => {}, onRetryLicense: () => {}, licenseResult: good(), companyResult: company }
+  await render({ ...base, confirmLoading: true, confirmProgress: 'Creating missing masters (25 of 134)', confirmError: '' })
+  expect(document.body.textContent).toContain('Creating missing masters (25 of 134)')
+  await render({ ...base, confirmLoading: false, confirmProgress: '', confirmError: 'Tally read failed: no answer' })
+  expect(document.body.textContent).toContain('Tally read failed: no answer')
+  expect(document.body.textContent).not.toContain('Preparing Tally masters')
+})
+
 test('hook order is stable across loading -> failure -> success -> auto-navigation (no React #310)', async () => {
   const errors = []
   const spy = vi.spyOn(console, 'error').mockImplementation((...a) => errors.push(String(a[0])))
