@@ -75,6 +75,18 @@ class ConnectorSafetyTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             agent.validate_job(self.job, self.scope, self.identity)
 
+    def test_second_company_same_serial_job_is_accepted_only_when_open_in_tally(self):
+        second = '27AAPFU0939F1ZV'
+        job = {**self.job, 'scope': {**self.scope, 'company_gstin': second}}
+        identity = {**self.identity, 'company_gstin': second, 'company_name': 'Example'}
+        agent.validate_job(job, self.scope, identity)          # paired scope is the first company; job is the second
+        with self.assertRaises(ValueError):                      # second company's job while the first is open
+            agent.validate_job(job, self.scope, self.identity)
+        with self.assertRaises(ValueError):                      # same GSTIN but another Tally serial
+            agent.validate_job(job, self.scope, {**identity, 'tally_serial': '999999'})
+        with self.assertRaises(ValueError):                      # another device/user is never accepted
+            agent.validate_job({**job, 'scope': {**job['scope'], 'user_id': 9}}, self.scope, identity)
+
     def test_rejects_arbitrary_tdl_and_company_creation(self):
         for dangerous in ('<TDL><TDLMESSAGE><FUNCTION NAME="Run"/></TDLMESSAGE></TDL>',
                           '<COMPANY NAME="Unrelated"/>', '<VOUCHER ACTION="Delete"/>'):
