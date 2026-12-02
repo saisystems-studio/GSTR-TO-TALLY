@@ -7,7 +7,7 @@ from ctypes import wintypes
 from pathlib import Path
 
 APP_NAME = "GSTR2Tally Desktop"
-VERSION = "1.0.1"
+VERSION = "1.0.2"
 PORT = 47840                  # local API + UI, 127.0.0.1 only
 CONNECTOR_PORT = 47841        # Desktop Connector health (the web Connector keeps its own 47831)
 ORIGIN = f"http://127.0.0.1:{PORT}"

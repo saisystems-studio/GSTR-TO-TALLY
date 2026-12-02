@@ -25,6 +25,9 @@ log = logging.getLogger("launcher")
 TITLE = common.APP_NAME
 URL = common.ORIGIN + "/"
 START_TIMEOUT = 150
+WINDOW_READY_TIMEOUT = 30     # WebView2 initialisation
+PAGE_LOAD_TIMEOUT = 20
+OPEN_ATTEMPTS = 3
 
 PAGE = """<!doctype html><meta charset="utf-8"><style>body{margin:0;height:100vh;display:flex;align-items:center;justify-content:center;background:#f3f8fd;
 font-family:Segoe UI,sans-serif;color:#0d3177}.c{text-align:center;max-width:540px;padding:32px}h1{margin:0 0 8px;font-size:26px}p{color:#46607f;line-height:1.5}
@@ -267,6 +270,11 @@ class Shell:
         self.supervisor, self.window = supervisor, None
 
     def boot(self):
+        # The window library calls this once the window is shown, which can be before WebView2 has finished initialising.
+        # When WebView2 becomes ready it loads the window's initial page again; a navigation made before that point is lost
+        # and the window stays on "Starting GSTR2Tally" forever (seen when the service is already running: start is instant).
+        if not self.window.events.loaded.wait(WINDOW_READY_TIMEOUT):
+            log.warning("The window did not report its first page within %d s; continuing.", WINDOW_READY_TIMEOUT)
         self.window.load_html(screen("Starting GSTR2Tally", "Please wait.", spinner=True))
         try:
             problem = start_backend() or wait_backend(lambda text: self.window.load_html(screen("Starting GSTR2Tally", text, spinner=True)))
@@ -278,7 +286,19 @@ class Shell:
             return
         if not self.supervisor.is_alive():
             self.supervisor.start()
-        self.window.load_url(URL)
+        self.open_app()
+
+    def open_app(self):
+        """Opens the application page and confirms the window really shows it; never leaves the start screen up silently."""
+        for attempt in range(1, OPEN_ATTEMPTS + 1):
+            self.window.events.loaded.clear()
+            self.window.load_url(URL)
+            if self.window.events.loaded.wait(PAGE_LOAD_TIMEOUT) and str(self.window.get_current_url() or "").startswith(common.ORIGIN):
+                log.info("Application opened.")
+                return
+            log.warning("The application page did not open (attempt %d of %d).", attempt, OPEN_ATTEMPTS)
+        self.window.load_html(screen("GSTR2Tally could not open", "The application page did not open. Click Retry; if it happens again, "
+                                     "restart Windows.", retry=True))
 
     def closing(self):
         jobs = active_jobs()
