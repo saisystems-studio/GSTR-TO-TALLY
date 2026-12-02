@@ -212,15 +212,19 @@ export default function Login({ onLogin, notice }) {
   }, [nexusOn, mode, tally.detected])
   useEffect(() => {
     if (!(nexusOn && mode === 'register') || tally.detected) return undefined
-    let stopped = false, timer = 0, attempt = 0
+    let stopped = false, timer = 0, attempt = 0, seen = null
     // Auto-recovery without hammering: a cheap loopback health check each tick (5s for the first minute, then 30s, and
-    // paused while the tab is hidden). The server is only asked when the Connector actually answered.
+    // paused while the tab is hidden). The server is only asked when the Connector answered with a serial, or when what it
+    // reads from TallyPrime changed (TallyPrime opened or closed), so the status never stays on an outdated message.
     const tick = async () => {
       if (stopped) return
       if (!document.hidden) {
         const health = await probeConnector()
         if (stopped) return
-        if (health?.tally?.serial) detectVerifiedSerial().then(result => { if (!stopped) setTally(result) }).catch(() => {})
+        const state = health ? `${Boolean(health.tally?.reachable)}|${health.tally?.serial || ''}` : 'none'
+        const changed = seen !== null && state !== seen
+        seen = state
+        if (health?.tally?.serial || (changed && health)) detectVerifiedSerial().then(result => { if (!stopped) setTally(result) }).catch(() => {})
       }
       attempt += 1
       timer = window.setTimeout(tick, attempt < 12 ? 5000 : 30000)
