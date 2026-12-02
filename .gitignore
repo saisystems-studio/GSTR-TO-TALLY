@@ -16,3 +16,7 @@ secrets/
 *.pem
 *.key
 backend/.cache/
+
+# local archive of superseded installers and relocated outside-repo items
+_archive/
+_external/
