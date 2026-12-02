@@ -16,3 +16,5 @@ secrets/
 *.pem
 *.key
 backend/.cache/
+
+_archive/2026-12-02/desktop_build/out/GSTR2Tally_Setup.exe

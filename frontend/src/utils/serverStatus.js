@@ -1,0 +1,26 @@
+import { useSyncExternalStore } from 'react'
+import { getConnectorStatus } from '../services/gstTallyApi'
+import { connectorMonitor, createMonitor, watchPage } from './connectorMonitor.js'
+
+// The server's view of this account's Connector (/api/gst-tally/local-agent/status/), shared by the whole page.
+export const serverStatusMonitor = watchPage(createMonitor({
+  probe: () => getConnectorStatus({ signal: AbortSignal.timeout(15000) }),   // a hung request must not block later checks
+  healthy: status => status.connected === true, keepLast: true, resetOnIdle: true,
+}))
+// A change in what the local Connector reports (started, stopped, paired, Tally opened) is when the server answer can change.
+const localState = () => { const h = connectorMonitor.get(); return h ? `${h.paired}|${h.tally?.reachable}|${h.tally?.serial}` : 'none' }
+function subscribe(listener) {
+  const stop = serverStatusMonitor.subscribe(listener)
+  let seen = localState()
+  const stopLocal = connectorMonitor.subscribe(() => {
+    const next = localState()
+    if (next !== seen) { seen = next; serverStatusMonitor.refresh({ fast: true }) }
+  })
+  return () => { stopLocal(); stop() }
+}
+export const useServerStatus = () => useSyncExternalStore(subscribe, serverStatusMonitor.get, () => null)
+// Call before an upload or other Connector-dependent action. Never blocks or fails the action itself.
+export function checkConnectorNow() {
+  connectorMonitor.refresh({ fast: true })
+  serverStatusMonitor.refresh({ fast: true })
+}

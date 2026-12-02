@@ -1,0 +1,39 @@
+﻿== Building the user interface
+powershell : (!) Your Vite config uses features that are unsupported by `configLoader: 'native'`, which is planned to 
+become the default in a future major version of Vite:
+At line:1 char:388
++ ... -desktop'){ powershell -NoProfile -ExecutionPolicy Bypass -File "$s.p ...
++                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: ((!) Your Vite c...ersion of Vite::String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+  - `__dirname` (vite.config.js:9:28). Use `import.meta.dirname` instead
+Set `VITE_CONFIG_NATIVE_IGNORE_WARNING=true` to suppress this warning.
+vite v8.3.0 building client environment for desktoplocal...
+transforming...
+✓ 96 modules transformed.
+rendering chunks...
+computing gzip size...
+../desktop/stage/ui/index.html                               0.80 kB │ gzip:   0.48 kB
+../desktop/stage/ui/assets/tally-engine-cube-BeC97uJg.png   43.92 kB
+../desktop/stage/ui/assets/index-CpIKtw-g.css              251.39 kB │ gzip:  44.29 kB
+../desktop/stage/ui/assets/index-Dg-SBr3R.js               501.08 kB │ gzip: 143.36 kB
+
+✓ built in 1.34s
+[plugin builtin:vite-reporter] 
+(!) Some chunks are larger than 500 kB after minification. Consider:
+- Using dynamic import() to code-split the application
+- Use build.rolldownOptions.output.codeSplitting to improve chunking: 
+https://rolldown.rs/reference/OutputOptions.codeSplitting
+- Adjust chunk size limit for this warning via build.chunkSizeWarningLimit.
+== Preparing the offline user interface
+Desktop UI ready.
+== Preparing version information
+1.0.1
+== Packaging desktop
+265 INFO: PyInstaller: 6.22.3, contrib hooks: 2026.10
+266 INFO: Python: 3.13.13
+306 INFO: Platform: Windows-11-10.0.26200-SP0
+306 INFO: Python environment: E:\gstr\desktop\.buildvenv
+21004 WARNING: Hidden import "pycparser.lextab" not found!
+21004 WARNING: Hidden import "pycparser.yacctab" not found!

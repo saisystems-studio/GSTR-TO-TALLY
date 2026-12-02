@@ -1,0 +1,174 @@
+﻿Requirement already satisfied: pyinstaller<7,>=6.10 in .\.devbuild-venv\Lib\site-packages (from -r E:\gstr\local-tally-agent\requirements-build.txt (line 1)) (6.22.3)
+Requirement already satisfied: cryptography<47,>=43 in .\.devbuild-venv\Lib\site-packages (from -r E:\gstr\local-tally-agent\requirements-build.txt (line 2)) (46.0.7)
+Requirement already satisfied: altgraph in .\.devbuild-venv\Lib\site-packages (from pyinstaller<7,>=6.10->-r E:\gstr\local-tally-agent\requirements-build.txt (line 1)) (0.17.5)
+Requirement already satisfied: packaging>=22.0 in .\.devbuild-venv\Lib\site-packages (from pyinstaller<7,>=6.10->-r E:\gstr\local-tally-agent\requirements-build.txt (line 1)) (26.4)
+Requirement already satisfied: pefile>=2022.5.30 in .\.devbuild-venv\Lib\site-packages (from pyinstaller<7,>=6.10->-r E:\gstr\local-tally-agent\requirements-build.txt (line 1)) (2024.8.26)
+Requirement already satisfied: pyinstaller-hooks-contrib>=2026.7 in .\.devbuild-venv\Lib\site-packages (from pyinstaller<7,>=6.10->-r E:\gstr\local-tally-agent\requirements-build.txt (line 1)) (2026.10)
+Requirement already satisfied: pywin32-ctypes>=0.2.1 in .\.devbuild-venv\Lib\site-packages (from pyinstaller<7,>=6.10->-r E:\gstr\local-tally-agent\requirements-build.txt (line 1)) (0.2.3)
+Requirement already satisfied: setuptools>=42.0.0 in .\.devbuild-venv\Lib\site-packages (from pyinstaller<7,>=6.10->-r E:\gstr\local-tally-agent\requirements-build.txt (line 1)) (84.2.1)
+Requirement already satisfied: cffi>=2.0.0 in .\.devbuild-venv\Lib\site-packages (from cryptography<47,>=43->-r E:\gstr\local-tally-agent\requirements-build.txt (line 2)) (2.1.1)
+Requirement already satisfied: pycparser in .\.devbuild-venv\Lib\site-packages (from cffi>=2.0.0->cryptography<47,>=43->-r E:\gstr\local-tally-agent\requirements-build.txt (line 2)) (3.12)
+powershell : 
+At line:1 char:452
++ ... hpad\p5.py; powershell -NoProfile -ExecutionPolicy Bypass -File build ...
++                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+[notice] A new release of pip is available: 26.0.1 -> 26.3
+[notice] To update, run: E:\gstr\local-tally-agent\.devbuild-venv\Scripts\python.exe -m pip install --upgrade pip
+179 INFO: PyInstaller: 6.22.3, contrib hooks: 2026.10
+179 INFO: Python: 3.13.13
+206 INFO: Platform: Windows-11-10.0.26200-SP0
+206 INFO: Python environment: E:\gstr\local-tally-agent\.devbuild-venv
+207 INFO: wrote E:\gstr\local-tally-agent\GSTR2TallyConnector.spec
+209 INFO: Removing temporary files and cleaning cache in C:\Users\Intel\AppData\Local\pyinstaller
+219 INFO: Module search paths (PYTHONPATH):
+['E:\\gstr\\local-tally-agent',
+ 'C:\\Users\\Intel\\AppData\\Local\\Programs\\Python\\Python313\\python313.zip',
+ 'C:\\Users\\Intel\\AppData\\Local\\Programs\\Python\\Python313\\DLLs',
+ 'C:\\Users\\Intel\\AppData\\Local\\Programs\\Python\\Python313\\Lib',
+ 'C:\\Users\\Intel\\AppData\\Local\\Programs\\Python\\Python313',
+ 'E:\\gstr\\local-tally-agent\\.devbuild-venv',
+ 'E:\\gstr\\local-tally-agent\\.devbuild-venv\\Lib\\site-packages',
+ 'E:\\gstr\\local-tally-agent',
+ 'E:\\gstr\\backend']
+542 INFO: checking Analysis
+542 INFO: Building Analysis because Analysis-00.toc is non existent
+542 INFO: Looking for Python shared library...
+542 INFO: Using Python shared library: C:\Users\Intel\AppData\Local\Programs\Python\Python313\python313.dll
+542 INFO: Running Analysis Analysis-00.toc
+542 INFO: Target bytecode optimization level: 0
+542 INFO: Initializing module dependency graph...
+544 INFO: Initializing module graph hook caches...
+561 INFO: Analyzing modules for base_library.zip ...
+1881 INFO: Processing standard module hook 'hook-encodings.py' from 
+'E:\\gstr\\local-tally-agent\\.devbuild-venv\\Lib\\site-packages\\PyInstaller\\hooks'
+2283 INFO: Processing standard module hook 'hook-math.py' from 
+'E:\\gstr\\local-tally-agent\\.devbuild-venv\\Lib\\site-packages\\PyInstaller\\hooks'
+2491 INFO: Processing standard module hook 'hook-heapq.py' from 
+'E:\\gstr\\local-tally-agent\\.devbuild-venv\\Lib\\site-packages\\PyInstaller\\hooks'
+3490 INFO: Processing standard module hook 'hook-pickle.py' from 
+'E:\\gstr\\local-tally-agent\\.devbuild-venv\\Lib\\site-packages\\PyInstaller\\hooks'
+4676 INFO: Caching module dependency graph...
+4712 INFO: Analyzing E:\gstr\local-tally-agent\tally_local_agent.py
+5118 INFO: Processing standard module hook 'hook-platform.py' from 
+'E:\\gstr\\local-tally-agent\\.devbuild-venv\\Lib\\site-packages\\PyInstaller\\hooks'
+5164 INFO: Processing standard module hook 'hook-sysconfig.py' from 
+'E:\\gstr\\local-tally-agent\\.devbuild-venv\\Lib\\site-packages\\PyInstaller\\hooks'
+5169 INFO: Processing standard module hook 'hook-_ctypes.py' from 
+'E:\\gstr\\local-tally-agent\\.devbuild-venv\\Lib\\site-packages\\PyInstaller\\hooks'
+5327 INFO: Processing standard module hook 'hook-xml.py' from 
+'E:\\gstr\\local-tally-agent\\.devbuild-venv\\Lib\\site-packages\\PyInstaller\\hooks'
+5346 INFO: Processing standard module hook 'hook-xml.etree.cElementTree.py' from 
+'E:\\gstr\\local-tally-agent\\.devbuild-venv\\Lib\\site-packages\\PyInstaller\\hooks'
+5374 INFO: Processing module hooks (post-graph stage)...
+5422 INFO: Performing binary vs. data reclassification (1 entries)
+5422 INFO: Looking for ctypes DLLs
+5432 INFO: Analyzing run-time hooks ...
+5433 INFO: Including run-time hook 'pyi_rth_inspect.py' from 
+'E:\\gstr\\local-tally-agent\\.devbuild-venv\\Lib\\site-packages\\PyInstaller\\hooks\\rthooks'
+5439 INFO: Creating base_library.zip...
+5455 INFO: Looking for dynamic libraries
+5581 INFO: Extra DLL search directories (AddDllDirectory): []
+5581 INFO: Extra DLL search directories (PATH): []
+5687 INFO: Warnings written to E:\gstr\local-tally-agent\build\GSTR2TallyConnector\warn-GSTR2TallyConnector.txt
+5698 INFO: Graph cross-reference written to 
+E:\gstr\local-tally-agent\build\GSTR2TallyConnector\xref-GSTR2TallyConnector.html
+5773 INFO: checking PYZ
+5773 INFO: Building PYZ because PYZ-00.toc is non existent
+5773 INFO: Building PYZ (ZlibArchive) E:\gstr\local-tally-agent\build\GSTR2TallyConnector\PYZ-00.pyz
+5945 INFO: Building PYZ (ZlibArchive) E:\gstr\local-tally-agent\build\GSTR2TallyConnector\PYZ-00.pyz completed 
+successfully.
+5950 INFO: checking PKG
+5950 INFO: Building PKG because PKG-00.toc is non existent
+5950 INFO: Building PKG (CArchive) GSTR2TallyConnector.pkg
+6007 INFO: Building PKG (CArchive) GSTR2TallyConnector.pkg completed successfully.
+6007 INFO: Bootloader 
+E:\gstr\local-tally-agent\.devbuild-venv\Lib\site-packages\PyInstaller\bootloader\Windows-64bit-intel\runw.exe
+6007 INFO: checking EXE
+6008 INFO: Building EXE because EXE-00.toc is non existent
+6008 INFO: Building EXE from EXE-00.toc
+6008 INFO: Copying bootloader EXE to E:\gstr\local-tally-agent\build\GSTR2TallyConnector\GSTR2TallyConnector.exe
+6104 INFO: Copying icon to EXE
+6178 INFO: Copying 0 resources to EXE
+6179 INFO: Embedding manifest in EXE
+6245 INFO: Appending PKG archive to EXE
+6408 INFO: Fixing EXE headers
+6869 INFO: Building EXE from EXE-00.toc completed successfully.
+6870 INFO: checking COLLECT
+6870 INFO: Building COLLECT because COLLECT-00.toc is non existent
+6870 INFO: Removing dir E:\gstr\local-tally-agent\dist\GSTR2TallyConnector
+6872 INFO: Building COLLECT COLLECT-00.toc
+7090 INFO: Building COLLECT COLLECT-00.toc completed successfully.
+7091 INFO: Build complete! The results are available in: E:\gstr\local-tally-agent\dist
+Inno Setup 6 Command-Line Compiler
+Copyright (C) 1997-2026 Jordan Russell. All rights reserved.
+Portions Copyright (C) 2000-2026 Martijn Laan. All rights reserved.
+Portions Copyright (C) 2001-2004 Alex Yackimoff. All rights reserved.
+https://www.innosetup.com
+
+Compiler engine version: Inno Setup 6.7.3
+Non-commercial use only
+
+Preprocessing
+   Reading file: C:\Users\Intel\AppData\Local\Programs\Inno Setup 6\ISPPBuiltins.iss
+Parsing [Setup] section, line 13
+Parsing [Setup] section, line 14
+Parsing [Setup] section, line 15
+Parsing [Setup] section, line 16
+Parsing [Setup] section, line 18
+Parsing [Setup] section, line 19
+Parsing [Setup] section, line 20
+Parsing [Setup] section, line 21
+Parsing [Setup] section, line 22
+Parsing [Setup] section, line 23
+Parsing [Setup] section, line 24
+Parsing [Setup] section, line 25
+Parsing [Setup] section, line 26
+Parsing [Setup] section, line 27
+Parsing [Setup] section, line 28
+Parsing [Setup] section, line 29
+Parsing [Setup] section, line 30
+Parsing [Setup] section, line 31
+Parsing [Setup] section, line 32
+Parsing [Setup] section, line 33
+Parsing [Setup] section, line 34
+Parsing [Setup] section, line 35
+Parsing [Setup] section, line 36
+Reading file (WizardImageFile)
+Reading file (WizardSmallImageFile)
+Preparing Setup program executable
+   Verification successful
+   Updating icons (Setup.e32)
+   Updating version info (Setup.e32)
+Determining language code pages
+   Reading file: C:\Users\Intel\AppData\Local\Programs\Inno Setup 6\Default.isl
+   Messages in script file
+Reading default messages from Default.isl
+Parsing [LangOptions], [Messages], and [CustomMessages] sections
+   Reading file: C:\Users\Intel\AppData\Local\Programs\Inno Setup 6\Default.isl
+   Messages in script file
+Reading [Code] section
+Parsing [Icons] section, line 55
+Parsing [Icons] section, line 56
+Parsing [Icons] section, line 57
+Parsing [Icons] section, line 58
+Parsing [Registry] section, line 44
+Parsing [Registry] section, line 47
+Parsing [Registry] section, line 48
+Parsing [Registry] section, line 49
+Parsing [Run] section, line 63
+Parsing [Files] section, line 39
+Parsing [Files] section, line 40
+Compiling [Code] section
+Error on line 98 in E:\gstr\local-tally-agent\GSTR2TallyConnector.iss: Column 33:
+Unknown identifier 'InstalledValue'
+Compile aborted.
+Inno Setup compilation failed.
+At E:\gstr\local-tally-agent\build-exe.ps1:52 char:28
++ if ($LASTEXITCODE -ne 0) { throw 'Inno Setup compilation failed.' }
++                            ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : OperationStopped: (Inno Setup compilation failed.:String) [], RuntimeException
+    + FullyQualifiedErrorId : Inno Setup compilation failed.
+ 

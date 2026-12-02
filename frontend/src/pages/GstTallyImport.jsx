@@ -24,7 +24,6 @@ import {
   downloadBatchPreviewPdf,
   getImportBatch,
   getTallyConnection,
-  getConnectorStatus,
   connectorRelink,
   pairConnectorEnrollment,
   getTallyImportJobStatus,
@@ -45,8 +44,15 @@ import { finalImportToast } from '../utils/importOutcome'
 import { licenseFailureUi } from '../utils/licenseSecurityUi'
 import { getProcessingStage, getProcessingVisualMode, PROCESSING_READY_COMPLETE_MS } from '../utils/processingAnimation'
 import { relinkConnector, switchConnectorAccount } from '../utils/connectorLink'
+<<<<<<< Updated upstream
 import { LOCAL_NETWORK_HELP, localNetworkPermission } from '../utils/localNetwork'
 import { CONNECTOR_HEALTH_URL, connectorMonitor, startConnector, useConnectorHealth } from '../utils/connectorMonitor'
+=======
+import ConnectorDownload from '../components/common/ConnectorDownload.jsx'
+import { diagnoseConnector } from '../utils/connectorDiagnosis'
+import { checkConnectorNow, serverStatusMonitor, useServerStatus } from '../utils/serverStatus'
+import { CONNECTOR_HEALTH_URL, FOCUS_GAP_MS, connectorMonitor, startConnector, useConnectorHealth } from '../utils/connectorMonitor'
+>>>>>>> Stashed changes
 import { liveTallyText } from '../utils/liveTally'
 import { masterProgressText, waitForMasterJob } from '../utils/masterJob'
 import { buildPrepState, canStartImport, companyDetailsReadiness, confirmMastersReadiness, defaultFileFormat, detectFileFormat, fileFormatExtension, filterMastersRows, isTallyConnectionReady, mastersSummaryFromRows, normalizeCompanyVerificationResult, readyBreakdownText, searchMastersRows, shouldAutoStartImport, tallyConnectionErrorMessage, FILE_FORMATS, fileFormatAccept } from '../utils/workflowState'
@@ -200,18 +206,12 @@ export default function GstTallyImport({ user, onLogout, subscription }) {
   const [resultPopupOpen, setResultPopupOpen] = useState(false)
   const [errorDetail, setErrorDetail] = useState(null)
 
+  const serverStatus = useServerStatus()
   useEffect(() => {
-    let cancelled = false
-    const refresh = () => getConnectorStatus().then(status => {
-      if (!cancelled) {
-        setConnectorStatus(status)
-        if (status?.tally_connected) setConnectionResult(previous => ({ ...(previous || {}), ...status }))
-      }
-    }).catch(() => {})
-    refresh()
-    const timer = window.setInterval(refresh, 5000)
-    return () => { cancelled = true; window.clearInterval(timer) }
-  }, [])
+    if (!serverStatus) return
+    setConnectorStatus(serverStatus)
+    if (serverStatus.tally_connected) setConnectionResult(previous => ({ ...(previous || {}), ...serverStatus }))
+  }, [serverStatus])
   const [busy, setBusy] = useState('')
   const [phase, setPhase] = useState('')
   const [processingStartedAt, setProcessingStartedAt] = useState(0)
@@ -350,6 +350,7 @@ export default function GstTallyImport({ user, onLogout, subscription }) {
     setOverlayClosing(false)
     try {
       setPhase('Creating import batch')
+      checkConnectorNow()
       const imported = await uploadGSTFile({ returnType, returnPeriod: '', file })
       const batchId = imported?.id
       if (!batchId) throw new Error('The import completed without a batch ID.')
@@ -563,18 +564,25 @@ export default function GstTallyImport({ user, onLogout, subscription }) {
   const [liveTally, setLiveTally] = useState(null)
   useEffect(() => {
     if (!batch?.id || !['masters', 'vouchers', 'import'].includes(screen)) return undefined
-    let stopped = false
-    const refresh = () => getTallyConnection().then(value => { if (!stopped) setLiveTally(value) })
-      .catch(error => { if (!stopped) setLiveTally({ financial_year_error: error.message || 'Tally status is unavailable.' }) })
+    let stopped = false, pending = false, checkedAt = 0
+    const refresh = () => {
+      if (pending || document.hidden) return
+      pending = true; checkedAt = Date.now()
+      getTallyConnection().then(value => { if (!stopped) setLiveTally(value) })
+        .catch(error => { if (!stopped) setLiveTally({ financial_year_error: error.message || 'Tally status is unavailable.' }) })
+        .finally(() => { pending = false })
+    }
+    const onReturn = () => { if (Date.now() - checkedAt >= FOCUS_GAP_MS) refresh() }
     refresh()
-    const timer = window.setInterval(refresh, 10000)
-    return () => { stopped = true; window.clearInterval(timer) }
+    const timer = window.setInterval(refresh, 60000)
+    window.addEventListener('focus', onReturn); document.addEventListener('visibilitychange', onReturn)
+    return () => { stopped = true; window.clearInterval(timer); window.removeEventListener('focus', onReturn); document.removeEventListener('visibilitychange', onReturn) }
   }, [batch?.id, screen])
   const runMasterPreparation = async force => {
     const controller = new AbortController()
     const timer = window.setTimeout(() => controller.abort(), 45000)   // starting a background job is quick
     let started
-    try { started = await prepareTallyMasters(batch.id, companyName.trim(), { force, signal: controller.signal }) } finally { window.clearTimeout(timer) }
+    try { checkConnectorNow(); started = await prepareTallyMasters(batch.id, companyName.trim(), { force, signal: controller.signal }) } finally { window.clearTimeout(timer) }
     const job = await waitForMasterJob(started, () => getTallyMastersStatus(batch.id), status =>
       setPhase(masterProgressText(status)))
     return normalizeCompanyVerificationResult(job.result, companyName.trim())
@@ -653,7 +661,8 @@ export default function GstTallyImport({ user, onLogout, subscription }) {
       const controller = new AbortController()
       const startTimer = window.setTimeout(() => controller.abort(), START_REQUEST_TIMEOUT_MS)
       try {
-        response = await startTallyImportJob(batch.id, { signal: controller.signal })
+        checkConnectorNow()
+      response = await startTallyImportJob(batch.id, { signal: controller.signal })
       } catch (error) {
         // The start request itself may have failed client-side (timeout,
         // network blip) after the backend already created the job -- check
@@ -789,8 +798,10 @@ export default function GstTallyImport({ user, onLogout, subscription }) {
       })
       setResultPopupOpen(true)
     }
-    let pollFailures = 0
+    let pollFailures = 0, polling = false
     const poll = async () => {
+      if (polling) return   // a slow server never gets overlapping progress requests
+      polling = true
       try {
         let current = await getTallyImportJobStatus(importJobId)
         pollFailures = 0
@@ -817,7 +828,7 @@ export default function GstTallyImport({ user, onLogout, subscription }) {
         if (!cancelled && pollFailures >= POLL_FAILURES_BEFORE_LOST) {
           setImportStalled('Lost contact with the server while checking import progress. The import may still be running. Progress resumes automatically when the server responds, or use Retry import.')
         }
-      }
+      } finally { polling = false }
     }
     poll()
     timer = setInterval(poll, JOB_POLL_INTERVAL_MS)
@@ -1018,7 +1029,7 @@ function TallyConnectionIndicator({ status }) {
     try {
       await relinkConnector(connectorRelink, CONNECTOR_HEALTH_URL)
       setLink(null)
-      getConnectorStatus().catch(() => {})
+      checkConnectorNow()
     } catch (error) { setLink({ error: error?.message || 'The Connector could not be reconnected.', code: error?.code, ticket: error?.switch_ticket ? error : null }) }
   }, [])
   useEffect(() => {
@@ -1045,7 +1056,7 @@ function TallyConnectionIndicator({ status }) {
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [open])
-  const refresh = () => { connectorMonitor.refresh({ fast: true }); return getConnectorStatus().catch(() => {}) }
+  const refresh = () => checkConnectorNow()
   const [pairStartedAt, setPairStartedAt] = useState(() => Date.now())
   const [now, setNow] = useState(() => Date.now())
   const [offline, setOffline] = useState(false)
@@ -1054,7 +1065,7 @@ function TallyConnectionIndicator({ status }) {
     if (!open || connected) return undefined
     const timer = window.setInterval(() => {
       setNow(Date.now())
-      if (Date.now() - pairStartedAt < 90000) getConnectorStatus().then(() => setOffline(false)).catch(error => setOffline(error?.name === 'TypeError' || /reach|network|offline/i.test(error?.message || '')))
+      if (Date.now() - pairStartedAt < 90000) serverStatusMonitor.refresh().then(next => setOffline(!next))
     }, 3000)
     return () => window.clearInterval(timer)
   }, [open, connected, pairStartedAt])
@@ -1093,9 +1104,23 @@ function TallyConnectionIndicator({ status }) {
 
 function ConnectorStatusPanel({ status, state, health, connected, licenseBlocked, pairing, onPair, onRetry }) {
   const [downloadStarted, setDownloadStarted] = useState(false)
+<<<<<<< Updated upstream
   const [permissionHelp, setPermissionHelp] = useState('')
   useEffect(() => { if (state === 'missing') localNetworkPermission().then(value => setPermissionHelp(LOCAL_NETWORK_HELP[value] || '')) }, [state])
   const downloadUrl = status?.download_url || '/gstr2tally/downloads/GSTR2TallyConnectorSetup.exe'
+=======
+  const [diagnosis, setDiagnosis] = useState(null)
+  const diagnose = useCallback(() => diagnoseConnector(CONNECTOR_HEALTH_URL).then(found => {
+    if (found.ok) connectorMonitor.refresh({ fast: true })
+    else console.warn('GSTR2Tally Connector not reachable', found)
+    setDiagnosis(found.ok ? null : found)
+  }), [])
+  useEffect(() => { if (state === 'missing' || state === 'stopped') diagnose(); else setDiagnosis(null) }, [state, diagnose])
+  const diagnosisNote = diagnosis && <>
+    <p role="alert">{diagnosis.hint}</p>
+    <p><small>Tried {diagnosis.url} from {diagnosis.pageOrigin}. Result: {diagnosis.error} ({diagnosis.code})</small></p>
+  </>
+>>>>>>> Stashed changes
   const button = (label, onClick) => <button type="button" className="connector-download-button" onClick={onClick}>{label}</button>
   if (connected) {
     return <section className="connector-required-card connector-success" role="status" aria-live="polite">
@@ -1107,16 +1132,22 @@ function ConnectorStatusPanel({ status, state, health, connected, licenseBlocked
   if (state === 'missing') {
     return <section className="connector-required-card" role="status" aria-live="polite">
       <strong>Connector Not Running</strong>
-      {permissionHelp && <p role="alert">{permissionHelp}</p>}
+      {diagnosisNote}
       <p>{downloadStarted ? 'Open the downloaded setup and click Install. This page detects it automatically.' : 'Already installed on this PC? Start it. Otherwise download and install the GSTR2Tally Connector.'}</p>
       {button('Start Connector', startConnector)}
+<<<<<<< Updated upstream
       <a className="connector-download-button" href={downloadUrl} download onClick={() => setDownloadStarted(true)}>Download Connector</a>
+=======
+      {button('Retry', () => { onRetry(); diagnose() })}
+      <ConnectorDownload onClick={() => setDownloadStarted(true)} />
+>>>>>>> Stashed changes
     </section>
   }
   if (state === 'stopped') {
     return <section className="connector-required-card" role="status" aria-live="polite">
       <strong>Connector Not Running</strong>
       <p>The Connector paired with this browser is not reporting. Start it here or from the Windows Start Menu; this page reconnects automatically.</p>
+      {diagnosisNote}
       {button('Start Connector', startConnector)}
       {button('Reconnect', onRetry)}
       <a className="connector-download-button" href={downloadUrl} download>Download Connector</a>

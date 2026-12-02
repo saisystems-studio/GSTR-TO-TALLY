@@ -1,0 +1,13 @@
+﻿== Preparing version information
+1.0.1
+== Packaging connector
+powershell : 318 INFO: PyInstaller: 6.22.3, contrib hooks: 2026.10
+At line:1 char:388
++ ... -desktop'){ powershell -NoProfile -ExecutionPolicy Bypass -File "$s.p ...
++                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (318 INFO: PyIns... hooks: 2026.10:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+320 INFO: Python: 3.13.13
+367 INFO: Platform: Windows-11-10.0.26200-SP0
+368 INFO: Python environment: E:\gstr\desktop\.buildvenv

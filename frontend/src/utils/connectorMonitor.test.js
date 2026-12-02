@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createConnectorMonitor, retryDelay } from './connectorMonitor.js'
+import { createConnectorMonitor, createMonitor, retryDelay, steadyDelay } from './connectorMonitor.js'
 
 const up = { app: 'GSTR2TallyConnector', running: true }
 function harness(answers) {
@@ -11,7 +11,7 @@ function harness(answers) {
   return { monitor, timers, calls: () => calls, hide: value => { hide = value } }
 }
 
-test('an absent Connector is polled less and less often, a present one every 5 s', async () => {
+test('an absent Connector is polled less and less often', async () => {
   assert.deepEqual([0, 1, 2, 3, 4, 5, 9].map(retryDelay), [5000, 5000, 10000, 20000, 40000, 60000, 60000])
   const h = harness([null])
   h.monitor.subscribe(() => {})
@@ -44,4 +44,24 @@ test('nothing is scheduled while the tab is hidden; returning checks at once', a
   h.hide(false); h.monitor.visibility()
   await h.monitor.refresh()
   assert.equal(h.calls(), 2)
+})
+test('a connected Connector gets only a slow heartbeat; a lifecycle event speeds it up again', async () => {
+  assert.deepEqual([1, 2, 3, 8].map(steadyDelay), [30000, 60000, 60000, 60000])
+  const h = harness([up])
+  h.monitor.subscribe(() => {})
+  await h.monitor.refresh(); await h.monitor.refresh()
+  assert.deepEqual(h.timers.map(t => t.ms), [30000, 60000])
+  await h.monitor.refresh({ fast: true })
+  assert.equal(h.timers.at(-1).ms, 30000)
+})
+test('focus checks at most once per gap; keepLast survives failures; resetOnIdle forgets', async () => {
+  let clock = 0, calls = 0, fail = false
+  const monitor = createMonitor({ probe: async () => { calls++; if (fail) throw new Error('x'); return { connected: true } },
+    healthy: s => s.connected, keepLast: true, resetOnIdle: true, setTimer: () => 1, clearTimer: () => {}, hidden: () => false, now: () => clock })
+  const stop = monitor.subscribe(() => {})
+  await monitor.refresh()
+  monitor.focus(); assert.equal(calls, 1)
+  clock = 6000; fail = true; monitor.focus(); await monitor.refresh(); await monitor.refresh()
+  assert.deepEqual(monitor.get(), { connected: true })
+  stop(); assert.equal(monitor.get(), null)
 })

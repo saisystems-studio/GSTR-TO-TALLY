@@ -201,33 +201,55 @@ export default function Login({ onLogin, notice }) {
   // 5 seconds so the serial fills in by itself as soon as TallyPrime/the connector comes online.
   useEffect(() => {
     if (!(nexusOn && mode === 'register') || !tally.detected) return undefined
-    let stopped = false, misses = 0
-    const timer = window.setInterval(async () => {
-      if (stopped || document.hidden) return
-      const health = await probeConnector()
-      if (stopped) return
-      if (health || (await connectorListening())) { misses = 0; return }
-      if (++misses >= 2) detectVerifiedSerial().then(result => { if (!stopped) setTally(result) }).catch(() => {})
-    }, 10000)
-    return () => { stopped = true; window.clearInterval(timer) }
+    let stopped = false, misses = 0, beats = 0, timer = 0, running = false
+    // Fallback heartbeat only (30 s, then 60 s). A missed answer is confirmed after 5 s; returning to the window checks at once.
+    const check = async () => {
+      if (stopped || running) return
+      running = true
+      window.clearTimeout(timer)
+      if (!document.hidden) {
+        const health = await probeConnector()
+        if (health || (await connectorListening())) { misses = 0; beats += 1 }
+        else if (++misses >= 2 && !stopped) detectVerifiedSerial().then(result => { if (!stopped) setTally(result) }).catch(() => {})
+      }
+      running = false
+      if (!stopped) timer = window.setTimeout(check, misses ? 5000 : beats > 1 ? 60000 : 30000)
+    }
+    const onFocus = () => { beats = 0; check() }
+    timer = window.setTimeout(check, 30000)
+    window.addEventListener('focus', onFocus)
+    return () => { stopped = true; window.clearTimeout(timer); window.removeEventListener('focus', onFocus) }
   }, [nexusOn, mode, tally.detected])
   useEffect(() => {
     if (!(nexusOn && mode === 'register') || tally.detected) return undefined
+<<<<<<< Updated upstream
     let stopped = false, timer = 0, attempt = 0
     // Auto-recovery without hammering: a cheap loopback health check each tick (5s for the first minute, then 30s, and
     // paused while the tab is hidden). The server is only asked when the Connector actually answered.
+=======
+    let stopped = false, timer = 0, attempt = 0, seen = null, running = false
+    // Auto-recovery without hammering: a cheap loopback health check with backoff (5, 10, 20, then every 30 s, paused
+    // while the tab is hidden, immediate on return to the window). The server is only asked when the Connector answered with a serial, or when what it
+    // reads from TallyPrime changed (TallyPrime opened or closed), so the status never stays on an outdated message.
+>>>>>>> Stashed changes
     const tick = async () => {
-      if (stopped) return
+      if (stopped || running) return
+      running = true
+      window.clearTimeout(timer)
       if (!document.hidden) {
         const health = await probeConnector()
         if (stopped) return
         if (health?.tally?.serial) detectVerifiedSerial().then(result => { if (!stopped) setTally(result) }).catch(() => {})
       }
+      running = false
+      if (stopped) return
       attempt += 1
-      timer = window.setTimeout(tick, attempt < 12 ? 5000 : 30000)
+      timer = window.setTimeout(tick, [10000, 20000][attempt - 1] || 30000)
     }
+    const onFocus = () => { attempt = 0; tick() }
     timer = window.setTimeout(tick, 5000)
-    return () => { stopped = true; window.clearTimeout(timer) }
+    window.addEventListener('focus', onFocus)
+    return () => { stopped = true; window.clearTimeout(timer); window.removeEventListener('focus', onFocus) }
   }, [nexusOn, mode, tally.detected])
   // Legacy activation links (?activate=1) are retired: they open Sign In with the User ID prefilled.
   useEffect(() => {

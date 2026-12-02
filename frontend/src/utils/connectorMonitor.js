@@ -5,40 +5,66 @@ export const CONNECTOR_HEALTH_URL = import.meta.env?.VITE_CONNECTOR_HEALTH_URL |
 // Starts an installed but stopped Connector (link registered by its installer from 1.3.3).
 export const CONNECTOR_START_URL = 'gstr2tally-connector:start'
 export const POLL_MS = 5000
-// A refused loopback request is always logged by the browser, so an absent Connector is asked for less and less often.
+// While something is wrong or still connecting: 5, 5, 10, 20, 40, then every 60 s. A refused loopback request is always
+// logged by the browser, so an absent Connector is asked for less and less often.
 export const retryDelay = misses => misses === 0 ? POLL_MS : Math.min(POLL_MS * 2 ** (misses - 1), 60000)
+// Once connected this is only a fallback heartbeat: 30 s, then every 60 s.
+export const steadyDelay = hits => Math.min(30000 * 2 ** (hits - 1), 60000)
+export const FOCUS_GAP_MS = 5000
+const connectorHealthy = health => health.paired !== false && health.tally?.reachable !== false
 
-// One monitor for the whole page: every component shares one request, and nothing is sent while the tab is hidden.
-export function createConnectorMonitor({ probe, setTimer = (f, ms) => setTimeout(f, ms), clearTimer = id => clearTimeout(id), hidden = () => globalThis.document?.hidden === true } = {}) {
-  let health = null, misses = 0, timer = null, inFlight = null
+// One monitor per source for the whole page: every component shares one request, and nothing is sent while the tab is hidden.
+// Checks happen on events (first subscriber, refresh() before an action or retry, window focus, tab visible again);
+// the timer is the fallback. `keepLast` keeps the previous answer when a check fails instead of reporting "gone".
+export function createMonitor({ probe, healthy = connectorHealthy, keepLast = false, resetOnIdle = false, setTimer = (f, ms) => setTimeout(f, ms),
+  clearTimer = id => clearTimeout(id), hidden = () => globalThis.document?.hidden === true, now = () => Date.now() } = {}) {
+  let value = null, misses = 0, tries = 0, hits = 0, timer = null, inFlight = null, checkedAt = -Infinity
   const listeners = new Set()
   const schedule = () => {
     clearTimer(timer); timer = null
-    if (listeners.size && !hidden()) timer = setTimer(() => refresh(), retryDelay(misses))
+    if (listeners.size && !hidden()) timer = setTimer(() => refresh(), hits ? steadyDelay(hits) : retryDelay(tries))
   }
   const refresh = () => {
-    if (inFlight) return inFlight
+    if (inFlight) return inFlight   // in-flight guard: slow or failing checks never pile up
     clearTimer(timer); timer = null
     inFlight = Promise.resolve().then(probe).catch(() => null).then(next => {
-      const lost = !next && misses === 0 && health !== null
+      const lost = !next && misses === 0 && value !== null
       misses = next ? 0 : misses + 1
+      const good = Boolean(next) && healthy(next)
+      hits = good ? hits + 1 : 0
+      tries = good ? 0 : tries + 1
       // One missed answer (Connector restarting, PC waking up) is confirmed by a second before it counts as stopped.
-      if (!lost) { health = next; listeners.forEach(listener => listener()) }
+      if (!lost && (next || !keepLast) && !(resetOnIdle && !listeners.size)) { value = next; listeners.forEach(listener => listener()) }
       return next
-    }).finally(() => { inFlight = null; schedule() })
+    }).finally(() => { inFlight = null; checkedAt = now(); schedule() })
     return inFlight
   }
+  // `fast`: something just happened (retry, start, an upload, came back to the tab), so the next checks are quick again.
+  const wake = () => { hits = 0; tries = Math.min(tries, 1); return refresh() }
   return {
-    get: () => health,
-    // `fast`: the user just acted (retry, start, came back to the tab), so the next checks are quick again.
-    refresh: ({ fast = false } = {}) => { if (fast) misses = Math.min(misses, 1); return refresh() },
+    get: () => value,
+    refresh: ({ fast = false } = {}) => fast ? wake() : refresh(),
     subscribe: listener => {
       listeners.add(listener)
       if (listeners.size === 1) refresh()
-      return () => { listeners.delete(listener); if (!listeners.size) { clearTimer(timer); timer = null } }
+      return () => {
+        listeners.delete(listener)
+        if (listeners.size) return
+        clearTimer(timer); timer = null
+        if (resetOnIdle) { value = null; misses = tries = hits = 0 }   // never show one account's status to the next
+      }
     },
-    visibility: () => { if (hidden()) { clearTimer(timer); timer = null } else if (listeners.size) { misses = Math.min(misses, 1); refresh() } },
+    visibility: () => { if (hidden()) { clearTimer(timer); timer = null } else if (listeners.size) wake() },
+    focus: () => { if (listeners.size && !hidden() && now() - checkedAt >= FOCUS_GAP_MS) wake() },
   }
+}
+export const createConnectorMonitor = createMonitor
+
+// Re-checks on window focus and when the tab becomes visible again.
+export function watchPage(monitor) {
+  globalThis.document?.addEventListener?.('visibilitychange', monitor.visibility)
+  globalThis.window?.addEventListener?.('focus', monitor.focus)
+  return monitor
 }
 
 async function probeHealth() {
@@ -51,8 +77,7 @@ async function probeHealth() {
   } catch { return null } finally { clearTimeout(timer) }
 }
 
-export const connectorMonitor = createConnectorMonitor({ probe: probeHealth })
-globalThis.document?.addEventListener?.('visibilitychange', connectorMonitor.visibility)
+export const connectorMonitor = watchPage(createMonitor({ probe: probeHealth }))
 const refreshNow = () => connectorMonitor.refresh({ fast: true })
 const noSubscription = () => () => {}
 
