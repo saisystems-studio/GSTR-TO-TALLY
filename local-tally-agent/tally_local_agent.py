@@ -479,7 +479,9 @@ def _read_tally_identity(expected_gstin, wait):
     try:
         serial = ET.fromstring(tally_post(build_license_query_xml(), timeout=20 if wait else 8, wait_for_slot=wait))
         if serial.findtext('.//HEADER/STATUS') == '1':
-            result['tally_serial'] = (serial.findtext('.//DATA/RESULT') or serial.findtext('.//RESULT') or '').strip()
+            value = (serial.findtext('.//DATA/RESULT') or serial.findtext('.//RESULT') or '').strip()
+            # TallyPrime answers 0 in Educational Mode or before its licence is active: that is no serial, never an identity.
+            result['tally_serial'] = value if value.isdigit() and int(value) > 0 else ''
     except TallyBusy:
         raise
     except (OSError, ValueError, urllib.error.URLError, ET.ParseError):

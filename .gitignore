@@ -1,4 +1,4 @@
-__pycache__/
+﻿__pycache__/
 *.py[cod]
 .env
 *.sqlite3
@@ -7,6 +7,8 @@ frontend/dist/
 local-tally-agent/dist/
 local-tally-agent/out/
 local-tally-agent/build/
+local-tally-agent/build-connector/
+local-tally-agent/build-dev/
 local-tally-agent/release/*.exe
 local-tally-agent/*.spec
 local-tally-agent/.devbuild-venv/
@@ -18,9 +20,7 @@ secrets/
 backend/.cache/
 
 # Large distribution files - keep locally, exclude from GitHub
-/_archive/2026-12-02/GSTR2Tally-New-EXE/GSTR2Tally_Setup.exe
-/_external/*.zip
+/_archive/
+/_external/
 /desktop/prereq/SQLEXPR_x64_ENU.exe
 /desktop/release/GSTR2Tally_Setup.exe
-
-_archive/2026-12-02/desktop_build/out/GSTR2Tally_Setup.exe

@@ -8,7 +8,7 @@ from datetime import timedelta
 from django.conf import settings
 from django.utils import timezone
 
-from .client import TallyConnectionError
+from .client import TallyConnectionError, assert_vouchers_balanced
 from .json_response_parser import parse_json_response
 from .response_parser import parse_response
 from gst_tally.models import LocalTallyJob
@@ -151,9 +151,11 @@ class LocalAgentTallyClient:
             heartbeat_at=timezone.now())
 
     def import_data(self, payload):
+        assert_vouchers_balanced(payload)
         return parse_response(self.post(payload))
 
     def import_data_batch(self, payload):
+        assert_vouchers_balanced(payload)
         return parse_response(self.post(payload))
 
     def import_json(self, payload, object_id="All Masters"):

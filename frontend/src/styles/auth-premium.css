@@ -1,0 +1,83 @@
+/* Login and registration, GSTR2Tally. Scoped under .gx-auth so no other screen is affected. */
+.gx-auth { --gx-navy: #0a2a66; --gx-blue: #1463d9; --gx-sky: #e8f2ff; --gx-line: #d5e3f5; --gx-ink: #16284a; --gx-muted: #5a6d8c;
+  min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 24px; box-sizing: border-box;
+  background: linear-gradient(160deg, #f7fbff 0%, #e6f0fd 55%, #d9e9fc 100%); font-family: 'Segoe UI Variable', 'Segoe UI', system-ui, sans-serif; color: var(--gx-ink); }
+.gx-auth *, .gx-auth *::before, .gx-auth *::after { box-sizing: border-box; }
+.gx-shell { width: 100%; max-width: 980px; display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); background: #fff; border: 1px solid var(--gx-line);
+  border-radius: 20px; overflow: hidden; box-shadow: 0 24px 60px rgba(13, 49, 119, .14); animation: gx-in .28s ease-out; }
+.gx-shell-register { max-width: 1080px; }
+.gx-brand { display: flex; flex-direction: column; gap: 18px; padding: 40px 36px; color: #fff; background: linear-gradient(155deg, var(--gx-navy) 0%, #0f47a8 60%, var(--gx-blue) 100%); }
+.gx-logo { display: flex; align-items: center; gap: 12px; font-size: 18px; }
+.gx-logo span { width: 40px; height: 40px; display: grid; place-items: center; border-radius: 11px; background: #fff; color: var(--gx-navy); font-weight: 800; }
+.gx-brand h1 { margin: 18px 0 0; font-size: 30px; line-height: 1.2; color: #fff; }
+.gx-brand p { margin: 0; color: #d6e6ff; line-height: 1.55; }
+.gx-brand ul { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 14px; }
+.gx-brand li { display: flex; gap: 12px; align-items: center; padding: 12px 14px; border-radius: 13px; background: rgba(255, 255, 255, .1); border: 1px solid rgba(255, 255, 255, .16); }
+.gx-brand li span { flex: 0 0 36px; height: 36px; display: grid; place-items: center; border-radius: 10px; background: rgba(255, 255, 255, .16); }
+.gx-brand li svg { width: 20px; height: 20px; }
+.gx-brand li strong, .gx-brand li small { display: block; }
+.gx-brand li small { color: #cfe0fd; font-size: 12.5px; }
+.gx-brand footer { margin-top: auto; font-size: 12px; color: #b9d0f7; }
+.gx-panel { display: flex; align-items: center; justify-content: center; padding: 36px 40px; min-width: 0; }
+.gx-card { width: 100%; max-width: 440px; }
+.gx-form { display: grid; gap: 14px; animation: gx-in .24s ease-out; }
+.gx-heading { margin-bottom: 4px; }
+.gx-heading h2, .gx-state h2 { margin: 0 0 4px; font-size: 24px; color: var(--gx-navy); }
+.gx-heading p { margin: 0; color: var(--gx-muted); font-size: 14px; }
+.gx-state { display: grid; gap: 12px; justify-items: center; text-align: center; color: var(--gx-muted); }
+.gx-spinner { width: 38px; height: 38px; border-radius: 50%; border: 4px solid var(--gx-sky); border-top-color: var(--gx-blue); animation: gx-spin .9s linear infinite; }
+.gx-auth .form-field { display: grid; gap: 6px; margin: 0; min-width: 0; }
+.gx-auth .form-field > span { font-size: 13px; font-weight: 600; color: var(--gx-ink); }
+.gx-auth .input-icon-field, .gx-auth .password-wrap { position: relative; display: flex; align-items: center; width: 100%; }
+.gx-auth .input-icon { position: absolute; left: 13px; top: 50%; transform: translateY(-50%); display: flex; color: #6f8bb5; pointer-events: none; }
+.gx-auth .input-icon svg { width: 18px; height: 18px; }
+.gx-auth .form-field input { width: 100%; height: 44px; margin: 0; padding: 0 14px; border: 1px solid var(--gx-line); border-radius: 11px; background: #fbfdff; color: var(--gx-ink); font: inherit; font-size: 14px; transition: border-color .15s, box-shadow .15s; }
+.gx-auth .input-icon ~ input { padding-left: 40px; }
+.gx-auth .password-wrap input { padding-right: 46px; }
+.gx-auth .form-field input:focus { outline: none; border-color: var(--gx-blue); box-shadow: 0 0 0 3px rgba(20, 99, 217, .16); background: #fff; }
+.gx-auth .form-field input[readonly] { background: var(--gx-sky); }
+.gx-auth .form-field small { color: #b42318; font-size: 12px; line-height: 1.4; }
+.gx-auth .password-wrap > button { position: absolute; right: 6px; top: 50%; transform: translateY(-50%); width: 34px; height: 34px; display: grid; place-items: center; border: 0; border-radius: 8px; background: transparent; color: #55719c; cursor: pointer; }
+.gx-auth .password-wrap > button svg { width: 18px; height: 18px; }
+.gx-fields { display: grid; gap: 14px; margin: 0; padding: 0; border: 0; min-width: 0; transition: opacity .2s; }
+.gx-fields:disabled { opacity: .55; }
+.gx-fields:disabled input, .gx-fields:disabled button { cursor: not-allowed; }
+.gx-columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 14px; }
+.gx-row { display: flex; flex-wrap: wrap; gap: 8px; justify-content: space-between; align-items: center; font-size: 13.5px; }
+.gx-check { display: flex; align-items: center; gap: 8px; }
+.gx-auth .gx-link, .gx-auth .gx-switch button { border: 0; background: none; padding: 0; color: var(--gx-blue); font: inherit; font-weight: 700; cursor: pointer; }
+.gx-auth .gx-switch button:disabled { color: #8ba0c0; cursor: default; }
+.gx-auth .gx-switch { margin: 0; text-align: center; font-size: 13.5px; color: var(--gx-muted); }
+.gx-auth .gx-note, .gx-auth .serial-install-hint { margin: 0; font-size: 12.5px; color: var(--gx-muted); line-height: 1.45; }
+.gx-auth .serial-verified, .gx-auth .serial-local { margin: -6px 0 0; font-size: 12.5px; font-weight: 600; color: #067647; }
+.gx-auth .serial-local { color: #8a5a00; }
+.gx-auth .wide-button.gx-primary { width: 100%; height: 46px; display: flex; align-items: center; justify-content: center; gap: 8px; border: 0; border-radius: 12px; color: #fff; font: inherit; font-weight: 700; cursor: pointer;
+  background: linear-gradient(135deg, var(--gx-navy), var(--gx-blue)); box-shadow: 0 10px 22px rgba(20, 99, 217, .26); transition: transform .15s, box-shadow .15s, filter .15s; }
+.gx-auth .wide-button.gx-primary:hover:not(:disabled) { transform: translateY(-1px); filter: brightness(1.07); box-shadow: 0 14px 26px rgba(20, 99, 217, .32); }
+.gx-auth .wide-button.gx-primary:disabled { opacity: .6; box-shadow: none; cursor: not-allowed; }
+.gx-button-label { display: inline-flex; align-items: center; gap: 8px; }
+.gx-button-label svg { width: 18px; height: 18px; }
+.gx-status-list { display: grid; gap: 8px; }
+.gx-status { display: flex; gap: 11px; align-items: flex-start; padding: 11px 13px; border-radius: 12px; border: 1px solid var(--gx-line); background: #f8fbff; font-size: 13.5px; }
+.gx-status strong, .gx-status small { display: block; }
+.gx-status small { margin-top: 2px; color: var(--gx-muted); line-height: 1.45; }
+.gx-dot { flex: 0 0 10px; height: 10px; margin-top: 5px; border-radius: 50%; }
+.gx-status-ok { background: #ecfdf3; border-color: #abefc6; } .gx-status-ok .gx-dot { background: #12b76a; }
+.gx-status-bad { background: #fef3f2; border-color: #fecdca; } .gx-status-bad .gx-dot { background: #f04438; }
+.gx-status-wait .gx-dot { border: 2px solid var(--gx-line); border-top-color: var(--gx-blue); animation: gx-spin .9s linear infinite; }
+.gx-actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.gx-auth .gx-secondary { height: 36px; padding: 0 18px; border-radius: 10px; border: 1px solid var(--gx-blue); background: #fff; color: var(--gx-blue); font: inherit; font-weight: 700; cursor: pointer; }
+.gx-auth .gx-secondary:hover:not(:disabled) { background: var(--gx-sky); }
+.gx-auth .gx-secondary:disabled { opacity: .6; cursor: default; }
+@keyframes gx-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+@keyframes gx-spin { to { transform: rotate(360deg); } }
+@media (max-width: 860px) {
+  .gx-auth { padding: 12px; align-items: flex-start; }
+  .gx-shell { grid-template-columns: minmax(0, 1fr); }
+  .gx-brand { padding: 22px 20px; gap: 8px; }
+  .gx-brand h1 { margin: 6px 0 0; font-size: 21px; }
+  .gx-brand ul, .gx-brand footer { display: none; }
+  .gx-panel { padding: 22px 18px 26px; }
+}
+@media (max-width: 360px) { .gx-auth { padding: 6px; } .gx-panel { padding: 18px 12px 22px; } }
+@media (prefers-reduced-motion: reduce) { .gx-auth * { animation: none !important; transition: none !important; } }

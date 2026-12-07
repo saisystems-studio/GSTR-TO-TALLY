@@ -103,7 +103,7 @@ export default function Step3Verification({ companyInfo, companyResult, licenseR
         <footer className="step3-footer">
           {licenseResult && local && (view.key === 'NOT_PAIRED' || local.paired === false) && <LoadingButton className="step3-primary" loading={pairBusy} disabled={!local.enrollment} onClick={pairConnector}>Pair Connector</LoadingButton>}
           {!local && offline && <button className="step3-secondary" onClick={startConnector}>Start Connector</button>}
-          {view.key === 'NOT_INSTALLED' && <a className="step3-secondary" href={view.downloadUrl || '/gstr2tally/downloads/GSTR2TallyConnectorSetup.exe'} download>Download Connector</a>}
+          {!import.meta.env.VITE_BACKEND_ORIGIN && view.key === 'NOT_INSTALLED' && <a className="step3-secondary" href={view.downloadUrl || '/gstr2tally/downloads/GSTR2TallyConnectorSetup.exe'} download>Download Connector</a>}
           <button className="step3-secondary" onClick={() => setVisible(false)}>Close</button>
           {!needsPick && !complete && <LoadingButton className="step3-primary" onClick={retry}>Retry Verification</LoadingButton>}
           {complete && <LoadingButton className="step3-primary" loading={confirmLoading} disabled={!complete || confirmDone || confirmLoading} onClick={onConfirmMasters}>{confirmDone ? 'Confirmed' : confirmError ? 'Retry' : 'Confirm & Continue'}</LoadingButton>}

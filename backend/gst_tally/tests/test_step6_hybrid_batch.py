@@ -192,7 +192,7 @@ class IncompleteAggregateResponseTests(HybridBatchTests):
         result, _ = self.run_import(client)
         statuses = [r["status"] for r in result["results"]]
         self.assertEqual(statuses.count("Imported"), self.COUNT - 2)
-        self.assertEqual(statuses.count("Write Accepted - Verification Pending"), 1)
+        self.assertEqual(statuses.count("Tally Failed"), 1)   # 58 created + 1 rejected matches the 58 found and 1 missing
         self.assertFalse(any("Unknown" in s for s in statuses))
         self.assertEqual(len(client.written), self.COUNT - 2)   # nothing was sent twice
 

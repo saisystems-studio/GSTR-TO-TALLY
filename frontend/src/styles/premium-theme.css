@@ -1,0 +1,25 @@
+/* Blue and white premium theme for the signed-in application (dashboard, GST import, Tally, vouchers, profile, navigation).
+   Colour, depth and shape only: no layout or behaviour changes. Imported after gst-tally.css. */
+:root:root {
+  --color-bg: #eef5ff; --color-surface: #ffffff; --color-border: #d5e3f5; --color-border-strong: #a9c6ee; --color-text: #16284a;
+  --color-text-muted: #5a6d8c; --color-primary: #1463d9; --color-primary-dark: #0f47a8; --color-primary-tint: #e8f2ff;
+  --shadow-sm: 0 2px 8px rgba(13, 49, 119, .07); --shadow-md: 0 12px 32px rgba(13, 49, 119, .10); --shadow-lg: 0 24px 60px rgba(13, 49, 119, .18);
+  font-family: 'Segoe UI Variable', 'Segoe UI', Inter, system-ui, sans-serif; background: #eef5ff;
+}
+:root .app-workspace { --ws-primary: #1463d9; --ws-primary-dark: #0f47a8; --ws-primary-tint: #e8f2ff; --ws-border: #d5e3f5; --ws-text: #16284a;
+  --ws-text-muted: #5a6d8c; background: linear-gradient(160deg, #f7fbff 0%, #eaf2fd 60%, #e0edfd 100%) fixed; }
+:root .app-workspace .app-sidebar { background: linear-gradient(180deg, #0a2a66 0%, #0f47a8 62%, #1463d9 100%); box-shadow: 8px 0 30px rgba(13, 49, 119, .18); }
+:root .app-workspace .top-header { background: rgba(255, 255, 255, .94); border-bottom: 1px solid #d5e3f5; box-shadow: 0 4px 18px rgba(13, 49, 119, .06); }
+:root .app-workspace .top-header-title { color: #0a2a66; }
+:root .app-workspace .screen-title h1 { color: #0a2a66; }
+:root .app-workspace .primary-button:not(:disabled), :root .app-workspace .import-cta-btn:not(:disabled), :root .app-workspace .step6-primary:not(:disabled),
+:root .modal .primary-button:not(:disabled) { background: linear-gradient(135deg, #0a2a66, #1463d9); border-color: transparent; color: #fff; box-shadow: 0 8px 18px rgba(20, 99, 217, .24); }
+:root .app-workspace .primary-button:hover:not(:disabled), :root .app-workspace .import-cta-btn:hover:not(:disabled), :root .app-workspace .step6-primary:hover:not(:disabled) { filter: brightness(1.08); }
+:root .app-workspace :is(input:not([type=checkbox]):not([type=radio]):not([type=file]), select, textarea):focus-visible { outline: 3px solid rgba(20, 99, 217, .22); outline-offset: 1px; }
+:root .app-workspace table thead th { background: #e8f2ff; color: #0a2a66; }
+:root .modal { border: 1px solid #d5e3f5; border-radius: 16px; box-shadow: 0 24px 60px rgba(13, 49, 119, .22); }
+:root .auth-loading { background: #eef5ff; color: #0a2a66; }
+/* Decorative accents follow the blue palette; warning colours (--color-warning-*) are left as they are. */
+:root:root { --color-accent: #3b82f6; --color-accent-dark: #0f47a8; --color-accent-tint: #e8f2ff; }
+:root .app-workspace { --ws-mustard: #3b82f6; --ws-mustard-dark: #0f47a8; --ws-mustard-tint: #e8f2ff; }
+@media (max-width: 400px) { :root .app-workspace .check-icon { width: 15px; height: 15px; top: 3px; right: 3px; font-size: 9px; } }

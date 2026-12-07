@@ -64,6 +64,17 @@ def fresh_discovery(fp, serial=None):
     return qs.order_by("-last_seen_at").first()
 
 
+def licensed_serial(value):
+    """A real TallyPrime licence serial is a positive number. TallyPrime reports 0 in Educational Mode or while it is not activated."""
+    value = str(value or "").strip()
+    return value if value.isdigit() and int(value) > 0 else ""
+
+
+LICENSE_UNAVAILABLE = {"detected": False, "code": "tally_license_unavailable",
+                       "message": "TallyPrime is running but is not reporting a valid license serial number (it may be in Educational Mode "
+                                  "or not activated). Activate your TallyPrime license, then click Retry."}
+
+
 def detected_tally(request):
     """Serial/metadata reported by the local connector for this browser; never invented."""
     fp = fingerprint(request)
@@ -73,19 +84,19 @@ def detected_tally(request):
         # another dev port is still the same machine's connector. The serial is still the connector's verified Tally read.
         disc = ConnectorDiscovery.objects.filter(last_seen_at__gte=timezone.now() - timedelta(seconds=DISCOVERY_FRESH_SECONDS)).order_by("-last_seen_at").first()
     if disc:
-        if disc.tally_reachable and disc.serial:
-            return {"detected": True, "tally_serial": disc.serial, "identity": disc.metadata}
-        if (disc.metadata or {}).get("_tally_running"):
-            return {"detected": False, "code": "tally_license_unavailable",
-                    "message": "TallyPrime is running but is not reporting a valid license serial number (it may be in Educational Mode "
-                               "or not activated). Activate your TallyPrime license, then click Retry."}
+        if disc.tally_reachable and licensed_serial(disc.serial):
+            return {"detected": True, "tally_serial": licensed_serial(disc.serial), "identity": disc.metadata}
+        if disc.tally_reachable or (disc.metadata or {}).get("_tally_running"):
+            return dict(LICENSE_UNAVAILABLE)
         return {"detected": False, "code": "tally_not_running", "message": "TallyPrime is not running or its serial number could not be verified. Open TallyPrime and retry."}
     agent = LocalTallyAgent.objects.filter(browser_device=fp).order_by("-last_seen_at").first() if fp else None
     if fp and not agent:   # a paired Connector that proved, over this PC's loopback, that it is here (ConnectorPresenceView)
         agent = LocalTallyAgent.objects.filter(pk=cache.get(f"presence:{digest(fp)}") or 0).first()
     if not agent or not online(agent):
         return {"detected": False, "code": "connector_offline", "message": "This server has no report from your Connector. Start the GSTR2Tally Connector and make sure it is set to this same server, then retry."}
-    if not agent.tally_reachable or not agent.detected_serial:
+    if agent.tally_reachable and not licensed_serial(agent.detected_serial):
+        return dict(LICENSE_UNAVAILABLE)
+    if not agent.tally_reachable:
         return {"detected": False, "code": "tally_not_running", "message": "TallyPrime is not running or its serial number could not be verified. Open TallyPrime and retry."}
     return {"detected": True, "tally_serial": agent.detected_serial,
             "identity": {**(agent.identity or {}), "company_name": agent.detected_company_name, "company_gstin": agent.detected_company_gstin}}

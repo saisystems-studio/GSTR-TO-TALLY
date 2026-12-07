@@ -1,6 +1,7 @@
 import React from 'react'; import {createRoot} from 'react-dom/client'; import App from './App.jsx';
 import SuperAdminApp from './superadmin/SuperAdminApp.jsx';
 import './styles/compact-invoice.css';
+import './styles/premium-theme.css';
 import { currentPath } from './utils/routing.js'
 import { API_ROOT } from './services/apiRoot.js'
 import { installSecureTransport } from './services/secureTransport.js'

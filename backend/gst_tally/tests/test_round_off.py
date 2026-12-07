@@ -233,7 +233,7 @@ class RoundOffLedgerTests(SimpleTestCase):
         entries = {entry.findtext("LEDGERNAME"): entry for entry in xml.findall(".//LEDGERENTRIES.LIST")}
 
         self.assertIn("Round Off", entries)
-        self.assertEqual(entries["Round Off"].findtext("AMOUNT"), "-0.01")
+        self.assertEqual(entries["Round Off"].findtext("AMOUNT"), "0.01")   # Sales: Round Off is credited
         # No separate GST ledger entry is generated for the Round Off amount --
         # only the CGST/SGST entries computed from the taxable rows exist.
         gst_entries = [name for name in entries if name not in {"Buyer", "GST Sales 18%", "Round Off"}]
