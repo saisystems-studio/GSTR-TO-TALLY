@@ -1,4 +1,5 @@
-import { derivePairing } from '../utils/pairingState.js'
+import { derivePairing, REASONS } from '../utils/pairingState.js'
+import { deriveConnectorState, PAIR_TIMEOUT_MESSAGE, runPairing } from '../utils/connectorState.js'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import Step3Verification from '../components/gst-tally/Step3Verification'
@@ -44,15 +45,9 @@ import { finalImportToast } from '../utils/importOutcome'
 import { licenseFailureUi } from '../utils/licenseSecurityUi'
 import { getProcessingStage, getProcessingVisualMode, PROCESSING_READY_COMPLETE_MS } from '../utils/processingAnimation'
 import { relinkConnector, switchConnectorAccount } from '../utils/connectorLink'
-<<<<<<< Updated upstream
-import { LOCAL_NETWORK_HELP, localNetworkPermission } from '../utils/localNetwork'
-import { CONNECTOR_HEALTH_URL, connectorMonitor, startConnector, useConnectorHealth } from '../utils/connectorMonitor'
-=======
-import ConnectorDownload from '../components/common/ConnectorDownload.jsx'
 import { diagnoseConnector } from '../utils/connectorDiagnosis'
 import { checkConnectorNow, serverStatusMonitor, useServerStatus } from '../utils/serverStatus'
 import { CONNECTOR_HEALTH_URL, FOCUS_GAP_MS, connectorMonitor, startConnector, useConnectorHealth } from '../utils/connectorMonitor'
->>>>>>> Stashed changes
 import { liveTallyText } from '../utils/liveTally'
 import { masterProgressText, waitForMasterJob } from '../utils/masterJob'
 import { buildPrepState, canStartImport, companyDetailsReadiness, confirmMastersReadiness, defaultFileFormat, detectFileFormat, fileFormatExtension, filterMastersRows, isTallyConnectionReady, mastersSummaryFromRows, normalizeCompanyVerificationResult, readyBreakdownText, searchMastersRows, shouldAutoStartImport, tallyConnectionErrorMessage, FILE_FORMATS, fileFormatAccept } from '../utils/workflowState'
@@ -564,17 +559,17 @@ export default function GstTallyImport({ user, onLogout, subscription }) {
   const [liveTally, setLiveTally] = useState(null)
   useEffect(() => {
     if (!batch?.id || !['masters', 'vouchers', 'import'].includes(screen)) return undefined
-    let stopped = false, pending = false, checkedAt = 0
+    let stopped = false, pending = false, checkedAt = 0, healthy = false
     const refresh = () => {
       if (pending || document.hidden) return
       pending = true; checkedAt = Date.now()
-      getTallyConnection().then(value => { if (!stopped) setLiveTally(value) })
-        .catch(error => { if (!stopped) setLiveTally({ financial_year_error: error.message || 'Tally status is unavailable.' }) })
+      getTallyConnection().then(value => { healthy = Boolean(value?.read_connected) && !value.financial_year_error; if (!stopped) setLiveTally(value) })
+        .catch(error => { healthy = false; if (!stopped) setLiveTally({ financial_year_error: error.message || 'Tally status is unavailable.' }) })
         .finally(() => { pending = false })
     }
     const onReturn = () => { if (Date.now() - checkedAt >= FOCUS_GAP_MS) refresh() }
     refresh()
-    const timer = window.setInterval(refresh, 60000)
+    const timer = window.setInterval(() => { if (healthy) refresh() }, 60000)   // heartbeat only while Tally is readable
     window.addEventListener('focus', onReturn); document.addEventListener('visibilitychange', onReturn)
     return () => { stopped = true; window.clearInterval(timer); window.removeEventListener('focus', onReturn); document.removeEventListener('visibilitychange', onReturn) }
   }, [batch?.id, screen])
@@ -979,47 +974,43 @@ export default function GstTallyImport({ user, onLogout, subscription }) {
 const PAIR_ATTEMPTED = new Set()
 const TALLY_NOTICES = ['TallyPrime Not Running', 'Open a Tally Company']   // Connector is fine, TallyPrime needs the user
 
-// running | reconnecting | not_paired | stopped | missing
-function connectorState(status, health) {
-  if (status?.connected) return 'running'
-  if (health?.running) return health.paired ? 'reconnecting' : 'not_paired'
-  if (status?.status === 'Connecting to Tally...') return 'stopped'
-  return 'missing'
-}
-
 function TallyConnectionIndicator({ status }) {
   const [open, setOpen] = useState(false)
-  const [health] = useConnectorHealth()
-  const state = connectorState(status, health)
+  const [health, refreshHealth] = useConnectorHealth()
+  const view = deriveConnectorState(status, health)
   const [toastMsg, setToastMsg] = useState('')
   const [pairError, setPairError] = useState('')
+  const [pairBusy, setPairBusy] = useState(false)
+  const pairInFlight = useRef(false)
   const showToast = message => { setToastMsg(message); window.setTimeout(() => setToastMsg(''), 4000) }
-  // Connected = Connector responds locally AND pairing is persisted (or already registered).
-  // A paired account with no usable license is a real licensing failure and is shown as an error.
   const pairingSaved = Boolean(status?.connected || status?.pairing_persisted)
   const licenseBlocked = Boolean(status && status.license_linked === false && !status.connected)
-  const running = state === 'running' || state === 'reconnecting' || state === 'not_paired'
-  const connected = running && pairingSaved && !licenseBlocked && health?.paired !== false   // never 'connected' while the Connector is still unpaired
-  const tallyNotice = connected && TALLY_NOTICES.includes(status?.status)
-  const dotState = connected ? (tallyNotice ? 'is-connecting' : 'is-ready') : state === 'missing' || state === 'stopped' ? 'is-offline' : 'is-connecting'
+  const connected = view.key === 'READY' && !licenseBlocked
+  const offline = ['NOT_INSTALLED', 'NOT_RUNNING', 'STALE'].includes(view.key)
+  const dotState = connected ? 'is-ready' : offline ? 'is-offline' : 'is-connecting'
   const pairNow = useCallback(async enrollment => {
-    setPairError('')
+    if (pairInFlight.current) return
+    pairInFlight.current = true; setPairBusy(true); setPairError('')
     try {
-      await pairConnectorEnrollment({ enrollmentId: enrollment.enrollment_id, proof: enrollment.proof })
+      const outcome = await runPairing({
+        pair: () => pairConnectorEnrollment({ enrollmentId: enrollment.enrollment_id, proof: enrollment.proof }),
+        readStatus: () => serverStatusMonitor.refresh(), readLocal: refreshHealth,
+      })
+      if (!outcome.paired) setPairError(outcome.reason === 'PAIRING_TIMEOUT' ? PAIR_TIMEOUT_MESSAGE : REASONS[outcome.reason]?.[1] || outcome.detail || 'Pairing was not completed.')
     } catch (error) {
       setPairError(error?.message || 'Pairing failed. Please try again.')
-      // Not a refusal of this account: the Connector has not read TallyPrime yet. Ask again by itself.
+      // Not a refusal of this account: the Connector has not read TallyPrime yet. Ask again at the next status change.
       if (error?.reason_code === 'TALLY_SERIAL_UNAVAILABLE') window.setTimeout(() => PAIR_ATTEMPTED.delete(enrollment.enrollment_id), 15000)
-    }
-  }, [])
+    } finally { pairInFlight.current = false; setPairBusy(false) }
+  }, [refreshHealth])
   // One automatic attempt per enrollment; later retries are manual.
   useEffect(() => {
     const enrollment = health?.enrollment
-    if (state === 'not_paired' && enrollment && !PAIR_ATTEMPTED.has(enrollment.enrollment_id)) {
+    if (view.key === 'NOT_PAIRED' && enrollment && !PAIR_ATTEMPTED.has(enrollment.enrollment_id)) {
       PAIR_ATTEMPTED.add(enrollment.enrollment_id)
       pairNow(enrollment)
     }
-  }, [state, health, pairNow])
+  }, [view.key, health, pairNow])
   // Paired on this PC, but the server does not know this browser (other browser, cleared data, other account): prove it once
   // per page load; afterwards only by the Retry button.
   const [link, setLink] = useState(null)
@@ -1033,23 +1024,23 @@ function TallyConnectionIndicator({ status }) {
     } catch (error) { setLink({ error: error?.message || 'The Connector could not be reconnected.', code: error?.code, ticket: error?.switch_ticket ? error : null }) }
   }, [])
   useEffect(() => {
-    if (state !== 'reconnecting' || !status || pairingSaved || linkTried.current) return
+    if (health?.paired !== true || !status || pairingSaved || linkTried.current) return
     linkTried.current = true
     relink()
-  }, [state, status, pairingSaved, relink])
+  }, [health, status, pairingSaved, relink])
   const switchAccount = async () => {
     if (!window.confirm('Use this PC\'s Connector with your account? The account paired now will have to pair again on this PC.')) return
     try { await switchConnectorAccount(link.ticket, CONNECTOR_HEALTH_URL); setLink(null) } catch (error) { setLink({ error: error.message }) }
   }
   // Success: show the tick briefly, toast top-right, close the popup.
   useEffect(() => {
-    if (!open || !connected || tallyNotice) return undefined   // stay open while Tally itself needs attention
+    if (!open || !connected) return undefined
     const timer = window.setTimeout(() => {
       setOpen(false)
       showToast('Connector Connected Successfully')
     }, 900)
     return () => window.clearTimeout(timer)
-  }, [open, connected, tallyNotice])
+  }, [open, connected])
   useEffect(() => {
     if (!open) return undefined
     const onKey = event => { if (event.key === 'Escape') setOpen(false) }
@@ -1057,25 +1048,10 @@ function TallyConnectionIndicator({ status }) {
     return () => window.removeEventListener('keydown', onKey)
   }, [open])
   const refresh = () => checkConnectorNow()
-  const [pairStartedAt, setPairStartedAt] = useState(() => Date.now())
-  const [now, setNow] = useState(() => Date.now())
-  const [offline, setOffline] = useState(false)
-  // Bounded polling (3s) only while the popup is open and pairing is unfinished; stops on success or after the timeout.
-  useEffect(() => {
-    if (!open || connected) return undefined
-    const timer = window.setInterval(() => {
-      setNow(Date.now())
-      if (Date.now() - pairStartedAt < 90000) serverStatusMonitor.refresh().then(next => setOffline(!next))
-    }, 3000)
-    return () => window.clearInterval(timer)
-  }, [open, connected, pairStartedAt])
-  const retryPairing = () => {
-    setPairStartedAt(Date.now()); setNow(Date.now()); setPairError('')
-    if (health?.enrollment) pairNow(health.enrollment)
-    refresh()
-  }
-  const pairing = derivePairing({ health, status, pairError: pairError, elapsedMs: now - pairStartedAt, offline, env: { origin: window.location.origin, backendOrigin: import.meta.env.VITE_BACKEND_ORIGIN || '' } })
-  const handleClick = () => { setOpen(true); setPairStartedAt(Date.now()); refresh() }
+  const pair = () => { if (health?.enrollment) pairNow(health.enrollment); else refresh() }
+  // Why this particular Connector cannot pair (other backend, Tally serial unread, license...), when it says so.
+  const hint = view.key === 'NOT_PAIRED' ? derivePairing({ health, status, env: { origin: window.location.origin, backendOrigin: import.meta.env.VITE_BACKEND_ORIGIN || '' } }) : null
+  const handleClick = () => { setOpen(true); refresh() }
   return <>
     {toastMsg && <div className="masters-success-toast" role="status" style={{ position: 'fixed', top: 16, right: 16, zIndex: 3000 }}>
       <span className="masters-success-toast-icon" aria-hidden="true">✓</span>
@@ -1092,81 +1068,57 @@ function TallyConnectionIndicator({ status }) {
           <strong>{link.code === 'CONNECTOR_OTHER_ACCOUNT' ? 'Connector Paired With Another Account' : 'Reconnect This Browser'}</strong>
           <p>{link.error}</p>
           {link.ticket && <button type="button" className="connector-download-button" onClick={switchAccount}>Switch This PC to My Account</button>}
-          {link.code === 'CONNECTOR_UPDATE_REQUIRED' && <a className="connector-download-button" href={status?.download_url || '/gstr2tally/downloads/GSTR2TallyConnectorSetup.exe'} download>Download Connector</a>}
+          {link.code === 'CONNECTOR_UPDATE_REQUIRED' && status?.connector_known === false && <a className="connector-download-button" href={status?.download_url || '/gstr2tally/downloads/GSTR2TallyConnectorSetup.exe'} download>Download Connector</a>}
           <button type="button" className="connector-download-button" onClick={relink}>Retry</button>
         </section>}
-        <ConnectorStatusPanel status={status} state={state} health={health} connected={connected} licenseBlocked={licenseBlocked}
-          pairing={pairing} onPair={retryPairing} onRetry={refresh} />
+        <ConnectorStatusPanel view={view} health={health} licenseBlocked={licenseBlocked} hint={hint}
+          pairBusy={pairBusy} pairError={pairError} onPair={pair} onReconnect={relink} onRetry={refresh} />
       </div>
     </div>, document.body)}
   </>
 }
 
-function ConnectorStatusPanel({ status, state, health, connected, licenseBlocked, pairing, onPair, onRetry }) {
+// Draws the state chosen by utils/connectorState.js; it makes no status decisions of its own.
+function ConnectorStatusPanel({ view, health, licenseBlocked, hint, pairBusy, pairError, onPair, onReconnect, onRetry }) {
   const [downloadStarted, setDownloadStarted] = useState(false)
-<<<<<<< Updated upstream
-  const [permissionHelp, setPermissionHelp] = useState('')
-  useEffect(() => { if (state === 'missing') localNetworkPermission().then(value => setPermissionHelp(LOCAL_NETWORK_HELP[value] || '')) }, [state])
-  const downloadUrl = status?.download_url || '/gstr2tally/downloads/GSTR2TallyConnectorSetup.exe'
-=======
   const [diagnosis, setDiagnosis] = useState(null)
+  const unreachable = ['NOT_INSTALLED', 'NOT_RUNNING', 'STALE'].includes(view.key)
   const diagnose = useCallback(() => diagnoseConnector(CONNECTOR_HEALTH_URL).then(found => {
     if (found.ok) connectorMonitor.refresh({ fast: true })
     else console.warn('GSTR2Tally Connector not reachable', found)
     setDiagnosis(found.ok ? null : found)
   }), [])
-  useEffect(() => { if (state === 'missing' || state === 'stopped') diagnose(); else setDiagnosis(null) }, [state, diagnose])
-  const diagnosisNote = diagnosis && <>
-    <p role="alert">{diagnosis.hint}</p>
-    <p><small>Tried {diagnosis.url} from {diagnosis.pageOrigin}. Result: {diagnosis.error} ({diagnosis.code})</small></p>
-  </>
->>>>>>> Stashed changes
-  const button = (label, onClick) => <button type="button" className="connector-download-button" onClick={onClick}>{label}</button>
-  if (connected) {
+  useEffect(() => { if (unreachable) diagnose(); else setDiagnosis(null) }, [unreachable, diagnose])
+  const button = (label, onClick, disabled = false) => <button type="button" className="connector-download-button" onClick={onClick} disabled={disabled}>{label}</button>
+  const retry = button('Retry', () => { onRetry(); if (unreachable) diagnose() })
+  if (view.key === 'READY' && !licenseBlocked) {
     return <section className="connector-required-card connector-success" role="status" aria-live="polite">
       <span className="connector-success-tick" aria-hidden="true">✓</span>
       <strong>Connector Connected Successfully</strong>
-      {TALLY_NOTICES.includes(status?.status) && <p role="alert">{status.status}</p>}
     </section>
   }
-  if (state === 'missing') {
-    return <section className="connector-required-card" role="status" aria-live="polite">
-      <strong>Connector Not Running</strong>
-      {diagnosisNote}
-      <p>{downloadStarted ? 'Open the downloaded setup and click Install. This page detects it automatically.' : 'Already installed on this PC? Start it. Otherwise download and install the GSTR2Tally Connector.'}</p>
-      {button('Start Connector', startConnector)}
-<<<<<<< Updated upstream
-      <a className="connector-download-button" href={downloadUrl} download onClick={() => setDownloadStarted(true)}>Download Connector</a>
-=======
-      {button('Retry', () => { onRetry(); diagnose() })}
-      <ConnectorDownload onClick={() => setDownloadStarted(true)} />
->>>>>>> Stashed changes
-    </section>
-  }
-  if (state === 'stopped') {
-    return <section className="connector-required-card" role="status" aria-live="polite">
-      <strong>Connector Not Running</strong>
-      <p>The Connector paired with this browser is not reporting. Start it here or from the Windows Start Menu; this page reconnects automatically.</p>
-      {diagnosisNote}
-      {button('Start Connector', startConnector)}
-      {button('Reconnect', onRetry)}
-      <a className="connector-download-button" href={downloadUrl} download>Download Connector</a>
-    </section>
-  }
-  if (licenseBlocked) {
+  if (licenseBlocked && !unreachable) {
     return <section className="connector-required-card" role="alert">
       <strong>License not linked</strong>
-      <p>The Connector is paired, but no active GSTR2Tally license is linked to this account, so it cannot register. Activate the license for this account, then retry.</p>
-      {button('Retry', onRetry)}
+      <p>No active GSTR2Tally license is linked to this account, so the Connector cannot register. Activate the license for this account, then retry.</p>
+      {retry}
     </section>
   }
-  const warn = ['failed', 'action_required', 'timeout', 'connector_missing'].includes(pairing.stage)
-  return <section className="connector-required-card" role={warn ? 'alert' : 'status'} aria-live="polite">
-    <small className="connector-local-state">{pairing.localLabel}</small>
-    <strong>{pairing.title}</strong>
-    {pairing.message && <p>{pairing.message}</p>}
-    {pairing.action === 'retry' && button('Retry', onPair)}
-    {pairing.action === 'signin' && button('Sign in again', () => { window.location.reload() })}
+  const reconnect = view.action === 'pair' && health?.paired === true   // paired on this PC, unknown to this browser
+  const blocked = view.action === 'pair' && ['action_required', 'backend_mismatch'].includes(hint?.stage) ? hint.message : ''
+  return <section className="connector-required-card" role="status" aria-live="polite">
+    <strong>{view.title}</strong>
+    <p>{pairBusy ? 'Pairing… waiting for the Connector to confirm.' : view.message}</p>
+    {!pairBusy && (pairError || blocked) && <p role="alert">{pairError || blocked}</p>}
+    {diagnosis && <><p role="alert">{diagnosis.hint}</p><p><small>Tried {diagnosis.url} from {diagnosis.pageOrigin}. Result: {diagnosis.error} ({diagnosis.code})</small></p></>}
+    {view.action === 'download' && <>
+      {downloadStarted && <p>Open the downloaded setup, click Install, then click Retry.</p>}
+      <a className="connector-download-button" href={view.downloadUrl || '/gstr2tally/downloads/GSTR2TallyConnectorSetup.exe'} download onClick={() => setDownloadStarted(true)}>Download Connector</a>
+    </>}
+    {view.action === 'start' && button('Start Connector', startConnector)}
+    {view.action === 'pair' && (reconnect ? button('Reconnect This Browser', onReconnect) : button(pairBusy ? 'Pairing…' : 'Pair Connector', onPair, pairBusy || !health?.enrollment))}
+    {view.action === 'pair' && !reconnect && !health?.enrollment && <p><small>The Connector has not offered pairing yet. Make sure it is running, then click Retry.</small></p>}
+    {view.key !== 'CHECKING' && retry}
   </section>
 }
 

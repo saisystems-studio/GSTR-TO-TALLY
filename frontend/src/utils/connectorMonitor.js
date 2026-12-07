@@ -16,12 +16,15 @@ const connectorHealthy = health => health.paired !== false && health.tally?.reac
 // One monitor per source for the whole page: every component shares one request, and nothing is sent while the tab is hidden.
 // Checks happen on events (first subscriber, refresh() before an action or retry, window focus, tab visible again);
 // the timer is the fallback. `keepLast` keeps the previous answer when a check fails instead of reporting "gone".
-export function createMonitor({ probe, healthy = connectorHealthy, keepLast = false, resetOnIdle = false, setTimer = (f, ms) => setTimeout(f, ms),
+// `eventsOnly`: no timer while something is wrong; only the healthy heartbeat (30 s, then 60 s) runs by itself.
+export function createMonitor({ probe, healthy = connectorHealthy, keepLast = false, resetOnIdle = false, eventsOnly = false, setTimer = (f, ms) => setTimeout(f, ms),
   clearTimer = id => clearTimeout(id), hidden = () => globalThis.document?.hidden === true, now = () => Date.now() } = {}) {
   let value = null, misses = 0, tries = 0, hits = 0, timer = null, inFlight = null, checkedAt = -Infinity
   const listeners = new Set()
   const schedule = () => {
     clearTimer(timer); timer = null
+    const confirming = !keepLast && misses === 1 && value !== null   // a single missed heartbeat is still checked once more
+    if (eventsOnly && !hits && !confirming) return
     if (listeners.size && !hidden()) timer = setTimer(() => refresh(), hits ? steadyDelay(hits) : retryDelay(tries))
   }
   const refresh = () => {
@@ -77,7 +80,7 @@ async function probeHealth() {
   } catch { return null } finally { clearTimeout(timer) }
 }
 
-export const connectorMonitor = watchPage(createMonitor({ probe: probeHealth }))
+export const connectorMonitor = watchPage(createMonitor({ probe: probeHealth, eventsOnly: true }))
 const refreshNow = () => connectorMonitor.refresh({ fast: true })
 const noSubscription = () => () => {}
 
