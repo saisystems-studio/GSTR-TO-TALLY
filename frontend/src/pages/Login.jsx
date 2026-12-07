@@ -222,16 +222,10 @@ export default function Login({ onLogin, notice }) {
   }, [nexusOn, mode, tally.detected])
   useEffect(() => {
     if (!(nexusOn && mode === 'register') || tally.detected) return undefined
-<<<<<<< Updated upstream
-    let stopped = false, timer = 0, attempt = 0
-    // Auto-recovery without hammering: a cheap loopback health check each tick (5s for the first minute, then 30s, and
-    // paused while the tab is hidden). The server is only asked when the Connector actually answered.
-=======
     let stopped = false, timer = 0, attempt = 0, seen = null, running = false
     // Auto-recovery without hammering: a cheap loopback health check with backoff (5, 10, 20, then every 30 s, paused
     // while the tab is hidden, immediate on return to the window). The server is only asked when the Connector answered with a serial, or when what it
     // reads from TallyPrime changed (TallyPrime opened or closed), so the status never stays on an outdated message.
->>>>>>> Stashed changes
     const tick = async () => {
       if (stopped || running) return
       running = true

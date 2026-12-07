@@ -3,7 +3,9 @@ import { createPortal } from 'react-dom'
 import LoadingButton from '../common/LoadingButton'
 import DeviceTransferDialog from './DeviceTransferDialog'
 import { pairConnectorEnrollment } from '../../services/gstTallyApi'
-import { awaitPairingConfirmed, REASONS } from '../../utils/pairingState'
+import { REASONS } from '../../utils/pairingState'
+import { CODE_MESSAGES, deriveConnectorState, PAIR_TIMEOUT_MESSAGE, runPairing } from '../../utils/connectorState'
+import { checkConnectorNow, serverStatusMonitor } from '../../utils/serverStatus'
 import { startConnector, useConnectorHealth } from '../../utils/connectorMonitor'
 import { pairingState, step3Complete, step3Rows } from '../../utils/step3Verification'
 
@@ -21,10 +23,12 @@ export default function Step3Verification({ companyInfo, companyResult, licenseR
     if (pairing.current || !offer) return
     pairing.current = true; setPairBusy(true); setPairError('')
     try {
-      await pairConnectorEnrollment({ enrollmentId: offer.enrollment_id, proof: offer.proof })
-      const outcome = await awaitPairingConfirmed(refreshLocal)   // bounded wait for the Connector's own confirmation (paired:true)
+      const outcome = await runPairing({                          // bounded: every 2 s, at most 45 s
+        pair: () => pairConnectorEnrollment({ enrollmentId: offer.enrollment_id, proof: offer.proof }),
+        readStatus: () => serverStatusMonitor.refresh(), readLocal: refreshLocal,
+      })
       if (outcome.paired) onRetryLicense?.()                      // re-verify ONLY after pairing is genuinely confirmed
-      else setPairError(REASONS[outcome.reason]?.[1] || (outcome.reason === 'PAIRING_TIMEOUT' ? 'The Connector did not confirm pairing in time. Retry.' : 'Pairing was not completed.'))
+      else setPairError(REASONS[outcome.reason]?.[1] || (outcome.reason === 'PAIRING_TIMEOUT' ? PAIR_TIMEOUT_MESSAGE : outcome.detail || 'Pairing was not completed.'))
     } catch (error) {
       setPairError(error?.message || 'Pairing failed. Retry.')
     } finally { pairing.current = false; setPairBusy(false) }
@@ -46,6 +50,13 @@ export default function Step3Verification({ companyInfo, companyResult, licenseR
   }, [complete, confirmDone, confirmLoading, confirmError, licenseResult, onConfirmMasters])
   if (!licenseResult && !needsPick) return null
   const rows = licenseResult ? step3Rows(licenseResult, local) : []
+  const view = deriveConnectorState(licenseResult, local)
+  const offline = ['NOT_INSTALLED', 'NOT_RUNNING', 'STALE'].includes(view.key)
+  const showBanner = !['CHECKING', 'READY', 'ATTENTION'].includes(view.key)
+  // Connector codes get our own wording; other codes keep the server's detail (GSTINs, limits...).
+  const issueText = error => offline && error.code.startsWith('CONNECTOR_') ? [view.title, view.message]
+    : [errorTitles[error.code] || 'Verification requires attention', CODE_MESSAGES[error.code]?.[1] || error.message]
+  const retry = () => { checkConnectorNow(); onRetryLicense?.() }
   const errors = [...(licenseResult?.errors || [])]
   if (licenseResult && !pairingState(licenseResult, local).ok && !errors.some(error => error.code.startsWith('CONNECTOR_'))) errors.push({ code: 'CONNECTOR_NOT_PAIRED', message: pairingState(licenseResult, local).detail + '. Keep the Connector running, sign in, then Retry Verification.' })
   if (companyResult && !companyResult.company_details_saved) {
@@ -67,6 +78,7 @@ export default function Step3Verification({ companyInfo, companyResult, licenseR
           {(companyInfo.company_gstin_candidates || []).map(value => <option key={value}>{value}</option>)}
         </select>}
         {licenseResult && <>
+          {showBanner && <aside className="step3-help" role="status"><strong>{view.title}</strong><span>{view.message}</span></aside>}
           <div className="step3-table-wrap"><table className="step3-table">
             <thead><tr><th>Verification</th><th>Expected</th><th>Detected</th><th>Status</th></tr></thead>
             <tbody>{rows.map(([label, expected, detected, passed]) => <tr key={label}>
@@ -78,7 +90,7 @@ export default function Step3Verification({ companyInfo, companyResult, licenseR
             <div className="step3-issue-list" tabIndex={0} role="region" aria-label="Verification issues">
               {errors.map(error => <div className="step3-issue" key={error.code}>
                 <span className="step3-issue-icon" aria-hidden="true">!</span>
-                <div className="step3-issue-content"><div className="step3-issue-heading"><strong>{errorTitles[error.code] || 'Verification requires attention'}</strong><span className="step3-error-code">{error.code}</span></div><p>{error.message}</p></div>
+                <div className="step3-issue-content"><div className="step3-issue-heading"><strong>{issueText(error)[0]}</strong><span className="step3-error-code">{error.code}</span></div><p>{issueText(error)[1]}</p></div>
               </div>)}
             </div>
           </section>}
@@ -89,13 +101,11 @@ export default function Step3Verification({ companyInfo, companyResult, licenseR
           {showConnectionHelp && <aside className="step3-help"><strong>What to do</strong><span>1. Start TallyPrime</span><span>2. Enable HTTP/ODBC</span><span>3. Open correct company</span><span>4. Retry</span></aside>}
         </>}
         <footer className="step3-footer">
-          {licenseResult && local && local.paired === false && <LoadingButton className="step3-primary" loading={pairBusy} disabled={!local.enrollment} onClick={pairConnector}>Pair Connector</LoadingButton>}
-          {licenseResult && !local && !licenseResult.tally_connected && <>
-            <button className="step3-secondary" onClick={startConnector}>Start Connector</button>
-            <a className="step3-secondary" href="/gstr2tally/downloads/GSTR2TallyConnectorSetup.exe" download>Download Connector</a>
-          </>}
+          {licenseResult && local && (view.key === 'NOT_PAIRED' || local.paired === false) && <LoadingButton className="step3-primary" loading={pairBusy} disabled={!local.enrollment} onClick={pairConnector}>Pair Connector</LoadingButton>}
+          {!local && offline && <button className="step3-secondary" onClick={startConnector}>Start Connector</button>}
+          {view.key === 'NOT_INSTALLED' && <a className="step3-secondary" href={view.downloadUrl || '/gstr2tally/downloads/GSTR2TallyConnectorSetup.exe'} download>Download Connector</a>}
           <button className="step3-secondary" onClick={() => setVisible(false)}>Close</button>
-          {!needsPick && !complete && <LoadingButton className="step3-primary" onClick={onRetryLicense}>Retry Verification</LoadingButton>}
+          {!needsPick && !complete && <LoadingButton className="step3-primary" onClick={retry}>Retry Verification</LoadingButton>}
           {complete && <LoadingButton className="step3-primary" loading={confirmLoading} disabled={!complete || confirmDone || confirmLoading} onClick={onConfirmMasters}>{confirmDone ? 'Confirmed' : confirmError ? 'Retry' : 'Confirm & Continue'}</LoadingButton>}
         </footer>
       </section>

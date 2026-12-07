@@ -17,4 +17,10 @@ secrets/
 *.key
 backend/.cache/
 
+# Large distribution files - keep locally, exclude from GitHub
+/_archive/2026-12-02/GSTR2Tally-New-EXE/GSTR2Tally_Setup.exe
+/_external/*.zip
+/desktop/prereq/SQLEXPR_x64_ENU.exe
+/desktop/release/GSTR2Tally_Setup.exe
+
 _archive/2026-12-02/desktop_build/out/GSTR2Tally_Setup.exe
