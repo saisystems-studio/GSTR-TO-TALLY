@@ -1,20 +1,21 @@
 #define MyAppName "GSTR2Tally Connector"
 #ifndef OutputName
-  #define OutputName "SaiInfosys-GSTR2Tally-Setup"
+  #define OutputName "GSTR2Tally_Connector_Setup"
 #endif
 #ifndef MyAppVersion
   #define MyAppVersion "1.0.0"
 #endif
-#define MyAppPublisher "GSTR2Tally"
+#define MyAppPublisher "Sai Infosys"
 #define MyAppExeName "GSTR2TallyConnector.exe"
+#define UninstallKey "Software\Microsoft\Windows\CurrentVersion\Uninstall\{A34F75D7-9B47-4C85-A293-2DD3B9F47D6F}_is1"
 
 [Setup]
 AppId={{A34F75D7-9B47-4C85-A293-2DD3B9F47D6F}
 AppName={#MyAppName}
 AppVersion={#MyAppVersion}
 AppPublisher={#MyAppPublisher}
-; Default: C:\Program Files\GSTR2TallyConnector (user may Browse elsewhere).
-DefaultDirName={autopf}\GSTR2TallyConnector
+; First installation: this folder is offered and the user may Browse elsewhere. Upgrade/repair: the folder already in use.
+DefaultDirName={autopf}\Sai Infosys\GSTR2Tally Connector
 DefaultGroupName=GSTR2Tally Connector
 UsePreviousAppDir=yes
 DisableWelcomePage=yes
@@ -25,6 +26,9 @@ PrivilegesRequired=admin
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 OutputBaseFilename={#OutputName}
+VersionInfoVersion={#MyAppVersion}
+AllowCancelDuringInstall=no
+SetupMutex=GSTR2TallyConnectorSetup
 PrivilegesRequiredOverridesAllowed=commandline
 Compression=lzma
 SolidCompression=yes
@@ -50,6 +54,7 @@ Root: HKLM; Subkey: "Software\Classes\gstr2tally-connector\shell\open\command"; 
 ; The Connector's named mutex keeps it to one instance per user session.
 Name: "{commonstartup}\GSTR2Tally Connector"; Filename: "{app}\{#MyAppExeName}"
 Name: "{autoprograms}\GSTR2Tally Connector"; Filename: "{app}\{#MyAppExeName}"
+Name: "{autodesktop}\GSTR2Tally Connector"; Filename: "{app}\{#MyAppExeName}"
 Name: "{autoprograms}\Uninstall GSTR2Tally Connector"; Filename: "{uninstallexe}"
 
 ; Start immediately after the one normal installation. The executable is
@@ -60,6 +65,16 @@ Filename: "{app}\{#MyAppExeName}"; Description: "Start GSTR2Tally Connector"; Fl
 [Code]
 var
   RemoveUserData: Boolean;
+
+{ Folder and version of the installed Connector; '' when it is not installed (or its program file is gone). }
+function InstalledValue(Name: String): String;
+var
+  Dir: String;
+begin
+  Result := '';
+  if RegQueryStringValue(HKLM64, '{#UninstallKey}', 'InstallLocation', Dir) and FileExists(AddBackslash(Dir) + '{#MyAppExeName}') then
+    if not RegQueryStringValue(HKLM64, '{#UninstallKey}', Name, Result) then Result := '';
+end;
 
 procedure StopConnector();
 var
@@ -89,6 +104,8 @@ end;
 
 procedure CurPageChanged(CurPageID: Integer);
 begin
+  { Upgrade/repair has no folder to ask for and starts by itself. }
+  if (CurPageID = wpReady) and (InstalledValue('DisplayVersion') <> '') then WizardForm.NextButton.OnClick(WizardForm.NextButton);
   if CurPageID = wpFinished then
   begin
     WizardForm.FinishedHeadingLabel.Caption := 'GSTR2Tally Connector installed successfully';
@@ -120,7 +137,26 @@ begin
 end;
 
 function InitializeSetup(): Boolean;
+var
+  Version: String;
+  Installed, Mine: Int64;
 begin
-  { Same AppId: running the installer again upgrades in place (files replaced, %LOCALAPPDATA% pairing state untouched). }
+  { Same AppId: running the installer again upgrades or repairs in place (files replaced, %LOCALAPPDATA% pairing state untouched). }
   Result := True;
+  Version := InstalledValue('DisplayVersion');
+  if (Version = '') or not StrToVersion(Version, Installed) or not StrToVersion('{#MyAppVersion}', Mine) then Exit;
+  if ComparePackedVersion(Installed, Mine) > 0 then
+  begin
+    SuppressibleMsgBox('A newer GSTR2Tally Connector (' + Version + ') is already installed. Nothing was changed.', mbInformation, MB_OK, IDOK);
+    Result := False;
+  end
+  else if ComparePackedVersion(Installed, Mine) = 0 then
+    Result := SuppressibleMsgBox('GSTR2Tally Connector ' + Version + ' is already installed.' + #13#10#13#10 +
+      'Do you want to repair it? Your pairing is kept.', mbConfirmation, MB_YESNO, IDYES) = IDYES;
+end;
+
+function ShouldSkipPage(PageID: Integer): Boolean;
+begin
+  { An installed Connector is upgraded where it is: another folder would leave a second copy behind. }
+  Result := (PageID = wpSelectDir) and (InstalledValue('DisplayVersion') <> '');
 end;

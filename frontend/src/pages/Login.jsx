@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import Toast from '../components/common/Toast.jsx'
 import LoadingButton from '../components/common/LoadingButton.jsx'
 import { clearSession, loginAccount, registerAccount, requestPasswordResetCode, resetPasswordWithCode } from '../services/authApi.js'
@@ -6,15 +6,17 @@ import { normalizeContactNumber, normalizeLoginIdentifier, validateLogin, valida
 import * as nexus from '../services/nexusApi.js'
 import { registrationOutcome } from '../utils/registrationOutcome.js'
 import ConfirmDialog from '../components/common/ConfirmDialog.jsx'
+import ConnectorDownload from '../components/common/ConnectorDownload.jsx'
 import { classifyLocalHealth } from '../utils/connectorHealth.js'
 import { relinkConnector } from '../utils/connectorLink.js'
 import { LOCAL_NETWORK_HELP, localNetworkPermission, probeTimeout } from '../utils/localNetwork.js'
 import '../styles/gst-tally.css'
+import '../styles/auth-premium.css'
 
+// The Desktop edition bundles its Connector; the web page offers it as a download instead.
+const DESKTOP = Boolean(import.meta.env.VITE_BACKEND_ORIGIN)
 // The Connector answers on loopback only to the configured web origin (local dev origins or the HTTPS site).
 const CONNECTOR_HEALTH_URL = import.meta.env.VITE_CONNECTOR_HEALTH_URL || 'http://127.0.0.1:47831/health'
-// Public static installer (no login needed); same path the import page uses.
-const CONNECTOR_DOWNLOAD_URL = '/gstr2tally/downloads/GSTR2TallyConnectorSetup.exe'
 async function probeConnector() {
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), await probeTimeout())
@@ -27,6 +29,7 @@ async function probeConnector() {
 // When the normal (CORS) probe fails, an opaque no-cors request tells "something is listening but this origin is not
 // allowed" (it succeeds, unreadable) apart from "nothing is listening" (it fails: connection refused).
 async function connectorListening() {
+  if (DESKTOP) return false   // the Desktop's own local server answers (503) even when its Connector is down
   if (LOCAL_NETWORK_HELP[await localNetworkPermission()]) return false   // not decided or refused by the user: nothing to learn
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), 1500)
@@ -64,7 +67,9 @@ async function runDetection() {
   }
   // A server answer other than 'connector_offline' means a Connector is known to it even if this browser's origin cannot call loopback.
   const knownToServer = Boolean(result.detected || (result.code && !['connector_offline', 'api_error'].includes(result.code)))
-  return { ...result, connector_running: Boolean(health?.running) || blocked || knownToServer }
+  // Registration unlocks only on proof: the Connector's own health answer, or a serial the server verified.
+  const connectorVerified = Boolean(health && health.running !== false) || Boolean(result.detected)
+  return { ...result, connector_running: Boolean(health?.running) || blocked || knownToServer, connector_verified: connectorVerified }
 }
 async function detectWithHealth(health, blocked = false) {
   let pairFailure = ''
@@ -107,7 +112,7 @@ async function detectWithHealth(health, blocked = false) {
     return { ...result, code: 'browser_blocked', message: `Browser Connection Blocked: the Connector is running on this PC but does not allow this website address (${window.location.origin}). Open GSTR2Tally from its authorized address and retry.` }
   }
   if (!health) {
-    const help = LOCAL_NETWORK_HELP[await localNetworkPermission()]
+    const help = DESKTOP ? '' : LOCAL_NETWORK_HELP[await localNetworkPermission()]
     if (help) return { ...result, code: 'browser_permission', message: help }
     return { ...result, code: 'connector_offline', message: 'Connector Offline: nothing is listening on this PC. Start the GSTR2Tally Connector (or install it) and retry.' }
   }
@@ -170,7 +175,7 @@ export default function Login({ onLogin, notice }) {
   const [authConfig, setAuthConfig] = useState({ status: 'loading' })
   const formsReady = authConfig.status === 'ready'
   const nexusOn = formsReady && authConfig.enabled === true
-  const [tally, setTally] = useState({ detected: false, message: 'Checking TallyPrime…' })
+  const [tally, setTally] = useState({ detected: false, checking: true, message: 'Checking TallyPrime…' })
   const [installStarted, setInstallStarted] = useState(false)
   const [pwChange, setPwChange] = useState({ ticket: '', current_password: '', new_password: '' })
   const loadAuthConfig = () => {
@@ -195,7 +200,7 @@ export default function Login({ onLogin, notice }) {
   }, [tally])
   const detectSerial = () => {
     if (Date.now() < throttledUntil) { setTally(throttledResult()); return }
- setTally({ detected: false, message: 'Checking TallyPrime…' }); detectVerifiedSerial().then(setTally).catch(error => setTally({ detected: false, message: error.message || 'Unable to reach the server.' })) }
+    setTally({ detected: false, checking: true, message: 'Checking TallyPrime…' }); detectVerifiedSerial().then(setTally).catch(error => setTally({ detected: false, message: error.message || 'Unable to reach the server.' })) }
   useEffect(() => { if (nexusOn && mode === 'register') detectSerial() }, [nexusOn, mode])
   // While the registration page is open and Tally/the connector is not detected yet, quietly re-check every
   // 5 seconds so the serial fills in by itself as soon as TallyPrime/the connector comes online.
@@ -223,8 +228,8 @@ export default function Login({ onLogin, notice }) {
   useEffect(() => {
     if (!(nexusOn && mode === 'register') || tally.detected) return undefined
     let stopped = false, timer = 0, attempt = 0, seen = null, running = false
-    // Auto-recovery without hammering: a cheap loopback health check with backoff (5, 10, 20, then every 30 s, paused
-    // while the tab is hidden, immediate on return to the window). The server is only asked when the Connector answered with a serial, or when what it
+    // Auto-recovery without hammering: a cheap loopback health check each tick (5s for the first minute, then 30s, and
+    // paused while the tab is hidden). The server is only asked when the Connector answered with a serial, or when what it
     // reads from TallyPrime changed (TallyPrime opened or closed), so the status never stays on an outdated message.
     const tick = async () => {
       if (stopped || running) return
@@ -233,7 +238,10 @@ export default function Login({ onLogin, notice }) {
       if (!document.hidden) {
         const health = await probeConnector()
         if (stopped) return
-        if (health?.tally?.serial) detectVerifiedSerial().then(result => { if (!stopped) setTally(result) }).catch(() => {})
+        const state = health ? `${Boolean(health.tally?.reachable)}|${health.tally?.serial || ''}` : 'none'
+        const changed = seen !== null && state !== seen
+        seen = state
+        if (health?.tally?.serial || (changed && health)) detectVerifiedSerial().then(result => { if (!stopped) setTally(result) }).catch(() => {})
       }
       running = false
       if (stopped) return
@@ -252,6 +260,24 @@ export default function Login({ onLogin, notice }) {
   }, [])
 
   const notify = (message, kind = 'success') => setToast({ message, kind })
+  const connector = !nexusOn ? 'ready' : tally.checking ? 'checking' : tally.connector_verified ? 'ready' : 'offline'
+  const connectorSeen = useRef('')
+  useEffect(() => {
+    if (mode !== 'register' || !nexusOn || connector === 'checking') return
+    if (connectorSeen.current && connectorSeen.current !== connector) {
+      notify(connector === 'ready' ? 'Connector verified. Registration is unlocked.' : 'Connector disconnected. Registration is locked.', connector === 'ready' ? 'success' : 'error')
+    }
+    connectorSeen.current = connector
+  }, [connector, mode, nexusOn])
+  // Desktop only: tells "files missing" (repair) apart from "installed but not answering" (retry).
+  const [connectorMissing, setConnectorMissing] = useState(false)
+  useEffect(() => {
+    if (!DESKTOP || connector !== 'offline') return undefined
+    let stopped = false
+    fetch('/__desktop/health', { cache: 'no-store' }).then(r => r.json()).then(body => { if (!stopped) setConnectorMissing(body?.connector_installed === false) }).catch(() => {})
+    return () => { stopped = true }
+  }, [connector])
+  const retryDetection = () => { pairAttempted.clear(); pairRejected.clear(); presenceTried = false; presenceFailure = ''; detectSerial() }
   useEffect(() => { if (notice) notify(notice, 'error') }, [notice])
 
   const switchMode = next => {
@@ -416,101 +442,94 @@ export default function Login({ onLogin, notice }) {
     await nexus.nexusChangePassword(pwChange.ticket, pwChange.current_password, pwChange.new_password)
     notify('Password changed. Please sign in with your new password.'); setLogin(l => ({ ...l, password: '' })); switchMode('login')
   })
-  return <main className="auth-page">
+  const registering = formsReady && mode === 'register'
+  return <main className="gx-auth">
     <ConfirmDialog open={Boolean(transferAsk)} title="Already Active" message={transferAsk?.message} onOk={() => { transferAsk.resolve(true); setTransferAsk(null) }} onCancel={() => { transferAsk.resolve(false); setTransferAsk(null) }} />
-    <header className="auth-topbar">
-      <div className="auth-topbar-brand"><span className="brand-mark">GT</span><span>GSTR 2 Tally</span></div>
-      <div className="auth-topbar-user"><span>Hi, User</span><ChevronDownIcon /></div>
-    </header>
-    <div className="auth-body">
-      <section className="auth-left">
-        {formsReady && mode === 'register' ? <RegisterLeftPanel /> : <LoginLeftPanel />}
-      </section>
-      <section className="auth-right">
-        <div className="auth-card">
-          {authConfig.status === 'loading' && <div className="auth-form auth-form-panel auth-config-loading" role="status" aria-live="polite" data-testid="auth-config-loading"><span className="step6-loading-spinner" aria-hidden="true" /><p>Connecting to the licensing server…</p></div>}
-          {authConfig.status === 'error' && <div className="auth-form auth-form-panel auth-config-error" role="alert" data-testid="auth-config-error"><h2 className="auth-card-title">Unable to connect to licensing server</h2><p className="auth-card-subtitle">Sign-in is unavailable until the connection is restored.</p><button type="button" className="wide-button" onClick={loadAuthConfig}>Retry</button></div>}
-          {formsReady && mode === 'login' && <form className="auth-form auth-form-panel" key="login" onSubmit={submitLogin} noValidate>
-            <div className="auth-card-title-row">
-              <span className="auth-card-icon auth-card-icon-filled" aria-hidden="true"><UserIcon filled /></span>
-              <div>
-                <h2 className="auth-card-title">Welcome Back!</h2>
-                <p className="auth-card-subtitle auth-card-subtitle-tight">Login to continue your GST import process</p>
-              </div>
-            </div>
-            <Field label={nexusOn ? 'User ID (Tally Serial Number)' : 'Email / Phone Number'} error={errors.identifier} icon={<MailIcon />}>
+    <div className={`gx-shell ${registering ? 'gx-shell-register' : ''}`}>
+      <BrandPanel registering={registering} />
+      <section className="gx-panel">
+        <div className="gx-card">
+          {authConfig.status === 'loading' && <div className="gx-state" role="status" aria-live="polite" data-testid="auth-config-loading"><span className="gx-spinner" aria-hidden="true" /><p>Connecting to the licensing server…</p></div>}
+          {authConfig.status === 'error' && <div className="gx-state" role="alert" data-testid="auth-config-error"><h2>Unable to connect to licensing server</h2><p>Sign-in is unavailable until the connection is restored.</p><button type="button" className="wide-button gx-primary" onClick={loadAuthConfig}>Retry</button></div>}
+
+          {formsReady && mode === 'login' && <form className="gx-form" key="login" onSubmit={submitLogin} noValidate>
+            <header className="gx-heading"><h2>Welcome back</h2><p>Sign in to continue your GST import.</p></header>
+            <Field label={nexusOn ? 'User ID (Tally Serial Number)' : 'Email / Phone Number'} error={errors.identifier} icon={<UserIcon />}>
               <input name="identifier" placeholder={nexusOn ? 'Enter User ID' : 'Enter email address or phone number'} value={login.identifier} onChange={updateLogin} autoComplete="username" />
             </Field>
             <PasswordField label="Password" name="password" value={login.password} visible={showPassword} onVisible={() => setShowPassword(value => !value)} onChange={updateLogin} error={errors.password} autoComplete="current-password" icon={<LockIcon />} />
-            <div className="auth-row">
-              <label className="check-row"><input name="remember" type="checkbox" checked={login.remember} onChange={updateLogin} /> Remember Me</label>
-              <button type="button" className="text-button" onClick={openForgotPassword}>Forgot Password?</button>
+            <div className="gx-row">
+              <label className="gx-check"><input name="remember" type="checkbox" checked={login.remember} onChange={updateLogin} /> Remember Me</label>
+              <button type="button" className="gx-link" onClick={openForgotPassword}>Forgot Password?</button>
             </div>
-            <LoadingButton className="wide-button auth-gradient-button" loading={busy} type="submit">
-              {busy ? <span>Signing in…</span> : <><span>Login</span><ArrowRightIcon /></>}
+            <LoadingButton className="wide-button gx-primary" loading={busy} type="submit">
+              {busy ? <span>Signing in…</span> : <span className="gx-button-label">Login<ArrowRightIcon /></span>}
             </LoadingButton>
-            <div className="auth-divider" role="presentation"><span>OR</span></div>
-            <p className="auth-switch">Don't have an account? <button type="button" onClick={() => switchMode('register')}>Register here</button></p>
+            <p className="gx-switch">Don't have an account? <button type="button" onClick={() => switchMode('register')}>Register here</button></p>
           </form>}
 
-          {formsReady && mode === 'register' && <form className="auth-form auth-form-panel" key="register" onSubmit={submitRegister} noValidate>
-            <div className="auth-card-title-row">
-              <span className="auth-card-icon" aria-hidden="true"><UserIcon /></span>
-              <div>
-                <h2 className="auth-card-title">Create Your Account</h2>
-                <p className="auth-card-subtitle auth-card-subtitle-tight">Fill in your details to get started.</p>
+          {registering && <form className="gx-form" key="register" onSubmit={submitRegister} noValidate>
+            <header className="gx-heading"><h2>Create your account</h2><p>The Connector is verified first, then your details.</p></header>
+            {nexusOn && <div className="gx-status-list" aria-live="polite">
+              <StatusRow testId="connector-status" tone={connector === 'ready' ? 'ok' : connector === 'checking' ? 'wait' : 'bad'}
+                title={connector === 'ready' ? 'Connector connected' : connector === 'checking' ? 'Checking the Connector…' : connectorMissing ? 'Connector files are missing' : 'Connector not running'}
+                detail={connector !== 'offline' ? '' : connectorMissing ? 'Run GSTR2Tally Setup again to repair the installation.'
+                  : DESKTOP ? 'GSTR2Tally Desktop starts its own Connector. Wait a few seconds, then Retry. If it stays unavailable, run GSTR2Tally Setup again.'
+                    : 'Install and start the GSTR2Tally Connector, then Retry.'} />
+              <StatusRow testId="tally-status" {...tallyView(tally, connector)} />
+              <div className="gx-actions">
+                {!tally.detected && <button type="button" className="gx-secondary" onClick={retryDetection} disabled={cooldown > 0 || tally.checking}>{cooldown > 0 ? `Retry in ${cooldown}s` : 'Retry'}</button>}
+                {/* Web only: the desktop build already contains the Connector and renders nothing here. */}
+                <ConnectorDownload onClick={() => setInstallStarted(true)} />
               </div>
-            </div>
-            {/* Always offered to new users on the web; the desktop build already contains the Connector. */}
-            {!import.meta.env.VITE_BACKEND_ORIGIN && <a className="connector-download-button" data-testid="download-connector" href={CONNECTOR_DOWNLOAD_URL} download onClick={() => setInstallStarted(true)}>Download Connector</a>}
-            <Field label="Full Name" error={errors.full_name} icon={<UserIcon />}><input name="full_name" placeholder="Enter full name" value={register.full_name} onChange={updateRegister} autoComplete="name" /></Field>
-            <Field label="Email" error={errors.email} icon={<MailIcon />}><input name="email" type="email" placeholder="Enter email address" value={register.email} onChange={updateRegister} autoComplete="email" /></Field>
-            <Field label="Contact Number" error={errors.contact_number || errors.phone_number} icon={<PhoneIcon />}><input name="contact_number" inputMode="numeric" placeholder="Enter 10 digit mobile number" maxLength={10} value={register.contact_number} onChange={updateRegister} autoComplete="tel" /></Field>
-            {nexusOn && <Field label="Tally Serial Number (User ID)" error={!tally.detected ? tally.message : ''}>
-              <input value={tally.detected || tally.code === 'awaiting_server' ? (tally.tally_serial || '') : ''} readOnly placeholder="Detected automatically from TallyPrime" />
-              {tally.detected && <p className="serial-verified" role="status"><span aria-hidden="true">✓</span> Tally Serial Verified</p>}
-              {!tally.detected && tally.code === 'awaiting_server' && <p className="serial-local" role="status">Detected locally. Not yet verified by the server.</p>}
-            </Field>}
-            {nexusOn && !tally.detected && <p className="auth-switch serial-actions">
-              <button type="button" onClick={() => { pairAttempted.clear(); pairRejected.clear(); presenceTried = false; presenceFailure = ''; detectSerial() }} disabled={cooldown > 0}>{cooldown > 0 ? `Retry in ${cooldown}s` : 'Retry'}</button>
-              {!tally.connector_running && installStarted && <span className="serial-install-hint">Run the installer, then keep this page open — it will detect TallyPrime automatically.</span>}
-            </p>}
-            {!nexusOn && <PasswordField label="Password" name="password" value={register.password} visible={showPassword} onVisible={() => setShowPassword(value => !value)} onChange={updateRegister} error={errors.password} autoComplete="new-password" icon={<LockIcon />} />}
-            {!nexusOn && <PasswordField label="Confirm Password" name="confirm_password" value={register.confirm_password} visible={showConfirm} onVisible={() => setShowConfirm(value => !value)} onChange={updateRegister} error={errors.confirm_password} autoComplete="new-password" icon={<LockIcon />} />}
-            <LoadingButton className="wide-button auth-gradient-button" loading={busy} disabled={nexusOn && !tally.detected} type="submit">
-              {busy ? <span>Creating account…</span> : <><span>Create Account</span><ArrowRightIcon /></>}
-            </LoadingButton>
-            {nexusOn && !tally.detected && <p className="auth-switch" role="alert" data-testid="create-disabled-reason">Create Account is unavailable: {tally.message || 'waiting for the Connector to verify your Tally serial.'}</p>}
-            <p className="auth-switch">Already have an account? <button type="button" onClick={() => switchMode('login')}>Login here</button></p>
+              {!tally.detected && !tally.connector_verified && installStarted && <p className="serial-install-hint">Run the installer, then keep this page open — it will detect TallyPrime automatically.</p>}
+            </div>}
+            <fieldset className="gx-fields" disabled={connector !== 'ready'} data-testid="register-fields">
+              <Field label="Full Name" error={errors.full_name} icon={<UserIcon />}><input name="full_name" placeholder="Enter full name" value={register.full_name} onChange={updateRegister} autoComplete="name" /></Field>
+              {nexusOn && <Field label="Tally Serial Number (User ID)" error={!tally.detected ? tally.message : ''} icon={<KeyIcon />}>
+                <input value={tally.detected || tally.code === 'awaiting_server' ? (tally.tally_serial || '') : ''} readOnly placeholder="Detected automatically from TallyPrime" />
+              </Field>}
+              {nexusOn && tally.detected && <p className="serial-verified" role="status"><span aria-hidden="true">✓</span> Tally Serial Verified</p>}
+              {nexusOn && !tally.detected && tally.code === 'awaiting_server' && <p className="serial-local" role="status">Detected locally. Not yet verified by the server.</p>}
+              <div className="gx-columns">
+                <Field label="Email" error={errors.email} icon={<MailIcon />}><input name="email" type="email" placeholder="Email address" value={register.email} onChange={updateRegister} autoComplete="email" /></Field>
+                <Field label="Contact Number" error={errors.contact_number || errors.phone_number} icon={<PhoneIcon />}><input name="contact_number" inputMode="numeric" placeholder="10 digit mobile" maxLength={10} value={register.contact_number} onChange={updateRegister} autoComplete="tel" /></Field>
+              </div>
+              {nexusOn && <p className="gx-note">The licensing server emails your temporary password to this address.</p>}
+              {!nexusOn && <PasswordField label="Password" name="password" value={register.password} visible={showPassword} onVisible={() => setShowPassword(value => !value)} onChange={updateRegister} error={errors.password} autoComplete="new-password" icon={<LockIcon />} />}
+              {!nexusOn && <PasswordField label="Confirm Password" name="confirm_password" value={register.confirm_password} visible={showConfirm} onVisible={() => setShowConfirm(value => !value)} onChange={updateRegister} error={errors.confirm_password} autoComplete="new-password" icon={<LockIcon />} />}
+              <LoadingButton className="wide-button gx-primary" loading={busy} disabled={nexusOn && (!tally.detected || connector !== 'ready')} type="submit">
+                {busy ? <span>Creating account…</span> : <span className="gx-button-label">Create Account<ArrowRightIcon /></span>}
+              </LoadingButton>
+            </fieldset>
+            {nexusOn && !tally.detected && <p className="gx-note" role="alert" data-testid="create-disabled-reason">Create Account is unavailable: {tally.message || 'waiting for the Connector to verify your Tally serial.'}</p>}
+            <p className="gx-switch">Already have an account? <button type="button" onClick={() => switchMode('login')}>Login here</button></p>
           </form>}
 
-          {formsReady && mode === 'change' && <form className="auth-form auth-form-panel" onSubmit={submitChangePw} noValidate>
-            <h2 className="auth-card-title">Set a New Password</h2>
-            <p className="auth-card-subtitle">Replace your temporary password to continue.</p>
-            <Field label="New Password"><input type="password" value={pwChange.new_password} onChange={e => setPwChange({ ...pwChange, new_password: e.target.value })} autoComplete="new-password" /></Field>
-            <Field label="Confirm New Password" error={pwChange.confirm_password && pwChange.confirm_password !== pwChange.new_password ? 'Passwords do not match.' : ''}><input type="password" value={pwChange.confirm_password || ''} onChange={e => setPwChange({ ...pwChange, confirm_password: e.target.value })} autoComplete="new-password" /></Field>
-            <LoadingButton className="wide-button" loading={busy} type="submit">Change Password</LoadingButton>
+          {formsReady && mode === 'change' && <form className="gx-form" onSubmit={submitChangePw} noValidate>
+            <header className="gx-heading"><h2>Set a new password</h2><p>Replace your temporary password to continue.</p></header>
+            <Field label="New Password" icon={<LockIcon />}><input type="password" value={pwChange.new_password} onChange={e => setPwChange({ ...pwChange, new_password: e.target.value })} autoComplete="new-password" /></Field>
+            <Field label="Confirm New Password" icon={<LockIcon />} error={pwChange.confirm_password && pwChange.confirm_password !== pwChange.new_password ? 'Passwords do not match.' : ''}><input type="password" value={pwChange.confirm_password || ''} onChange={e => setPwChange({ ...pwChange, confirm_password: e.target.value })} autoComplete="new-password" /></Field>
+            <LoadingButton className="wide-button gx-primary" loading={busy} type="submit">Change Password</LoadingButton>
           </form>}
 
           {formsReady && mode === 'forgot' && <>
-            <h2 className="auth-card-title">{HEADINGS.forgot.title}</h2>
-            <p className="auth-card-subtitle">{forgotStep === 'email' ? HEADINGS.forgot.subtitle : 'Enter the code we emailed you and choose a new password.'}</p>
-            {forgotStep === 'email' ? <form className="auth-form auth-form-panel" key="forgot-email" onSubmit={submitForgotEmail} noValidate>
-              {nexusOn && <Field label="User ID (Tally Serial Number)" error={errors.forgot_user_id}><input type="text" inputMode="numeric" value={forgotUserId} onChange={event => setForgotUserId(event.target.value)} autoComplete="username" /></Field>}
-              <Field label="Registered Email" error={errors.forgot_email}><input type="email" value={forgotEmail} onChange={event => setForgotEmail(event.target.value)} autoComplete="email" /></Field>
-              <LoadingButton className="wide-button" loading={busy} type="submit">Send Verification Code</LoadingButton>
-              <p className="auth-switch"><button type="button" onClick={() => switchMode('login')}>Back to Login</button></p>
-            </form> : <form className="auth-form auth-form-panel" key="forgot-code" onSubmit={submitResetPassword} noValidate>
-              <Field label="6-Digit Code" error={errors.code}><input name="code" inputMode="numeric" maxLength={6} value={resetForm.code} onChange={updateResetForm} autoComplete="one-time-code" /></Field>
-              <PasswordField label="New Password" name="new_password" value={resetForm.new_password} visible={showResetPassword} onVisible={() => setShowResetPassword(value => !value)} onChange={updateResetForm} error={errors.new_password} autoComplete="new-password" />
-              <PasswordField label="Confirm New Password" name="confirm_password" value={resetForm.confirm_password} visible={showResetPassword} onVisible={() => setShowResetPassword(value => !value)} onChange={updateResetForm} error={errors.confirm_password} autoComplete="new-password" />
-              <LoadingButton className="wide-button" loading={busy} type="submit">Reset Password</LoadingButton>
-              <p className="auth-switch">
+            <header className="gx-heading"><h2>{HEADINGS.forgot.title}</h2><p>{forgotStep === 'email' ? HEADINGS.forgot.subtitle : 'Enter the code we emailed you and choose a new password.'}</p></header>
+            {forgotStep === 'email' ? <form className="gx-form" key="forgot-email" onSubmit={submitForgotEmail} noValidate>
+              {nexusOn && <Field label="User ID (Tally Serial Number)" error={errors.forgot_user_id} icon={<UserIcon />}><input type="text" inputMode="numeric" value={forgotUserId} onChange={event => setForgotUserId(event.target.value)} autoComplete="username" /></Field>}
+              <Field label="Registered Email" error={errors.forgot_email} icon={<MailIcon />}><input type="email" value={forgotEmail} onChange={event => setForgotEmail(event.target.value)} autoComplete="email" /></Field>
+              <LoadingButton className="wide-button gx-primary" loading={busy} type="submit">Send Verification Code</LoadingButton>
+              <p className="gx-switch"><button type="button" onClick={() => switchMode('login')}>Back to Login</button></p>
+            </form> : <form className="gx-form" key="forgot-code" onSubmit={submitResetPassword} noValidate>
+              <Field label="6-Digit Code" error={errors.code} icon={<KeyIcon />}><input name="code" inputMode="numeric" maxLength={6} value={resetForm.code} onChange={updateResetForm} autoComplete="one-time-code" /></Field>
+              <PasswordField label="New Password" name="new_password" value={resetForm.new_password} visible={showResetPassword} onVisible={() => setShowResetPassword(value => !value)} onChange={updateResetForm} error={errors.new_password} autoComplete="new-password" icon={<LockIcon />} />
+              <PasswordField label="Confirm New Password" name="confirm_password" value={resetForm.confirm_password} visible={showResetPassword} onVisible={() => setShowResetPassword(value => !value)} onChange={updateResetForm} error={errors.confirm_password} autoComplete="new-password" icon={<LockIcon />} />
+              <LoadingButton className="wide-button gx-primary" loading={busy} type="submit">Reset Password</LoadingButton>
+              <p className="gx-switch">
                 <button type="button" disabled={busy || resendIn > 0} onClick={() => sendResetCode({ resend: true })}>{resendIn > 0 ? `Resend Code (${resendIn}s)` : 'Resend Code'}</button> · <button type="button" onClick={() => switchMode('login')}>Back to Login</button>
               </p>
             </form>}
           </>}
-
         </div>
       </section>
     </div>
@@ -518,54 +537,36 @@ export default function Login({ onLogin, notice }) {
   </main>
 }
 
-function FeatureItem({ icon, title, desc }) {
-  return <div className="auth-feature-item">
-    <span className="auth-feature-icon" aria-hidden="true">{icon}</span>
-    <div className="auth-feature-text"><strong>{title}</strong><span>{desc}</span></div>
+function tallyView(tally, connector) {
+  if (tally.checking) return { tone: 'wait', title: 'Checking TallyPrime…' }
+  if (tally.detected) return { tone: 'ok', title: 'TallyPrime connected' }
+  if (connector !== 'ready') return { tone: 'bad', title: 'TallyPrime not verified' }
+  if (tally.code === 'tally_not_running') return { tone: 'bad', title: 'TallyPrime disconnected' }
+  if (tally.code === 'awaiting_server') return { tone: 'wait', title: 'TallyPrime detected, verifying…' }
+  return { tone: 'bad', title: 'TallyPrime serial not verified' }
+}
+
+function StatusRow({ tone, title, detail, testId }) {
+  return <div className={`gx-status gx-status-${tone}`} data-testid={testId}>
+    <span className="gx-dot" aria-hidden="true" />
+    <div><strong>{title}</strong>{detail && <small>{detail}</small>}</div>
   </div>
 }
 
 const FEATURES = [
-  { icon: <ShieldIcon />, title: 'Secure & Reliable', desc: 'Your data is always safe' },
-  { icon: <BoltIcon />, title: 'Fast & Accurate', desc: 'Save time, reduce errors' },
-  { icon: <ChartIcon />, title: 'Tally Integrated', desc: 'Seamless GST to Tally' },
+  { icon: <ShieldIcon />, title: 'Secure', desc: 'Your books stay on your PC' },
+  { icon: <BoltIcon />, title: 'Accurate', desc: 'Every voucher is checked before it is sent' },
+  { icon: <ChartIcon />, title: 'Tally integrated', desc: 'GSTR-1, 2A and 2B into TallyPrime' },
 ]
 
-function AuthHero({ copy, illustration, tagline, scriptTagline }) {
-  return <div className="auth-login-hero">
-    <div className="auth-login-hero-row">
-      <div className="auth-login-hero-text">
-        <span className="auth-accent-tick" aria-hidden="true" />
-        <h1 className="auth-hero-title-left">Welcome to<span>GSTR 2 Tally</span></h1>
-        <p className="auth-hero-copy-left">{copy}</p>
-        <div className="auth-feature-list">
-          {FEATURES.map(feature => <FeatureItem key={feature.title} {...feature} />)}
-        </div>
-      </div>
-      <div className="auth-login-hero-illustration">
-        {illustration}
-        {scriptTagline && <p className="auth-script-tagline">{scriptTagline}</p>}
-      </div>
-    </div>
-    <p className="auth-tagline"><span className="auth-accent-tick" aria-hidden="true" />{tagline}</p>
-  </div>
-}
-
-function LoginLeftPanel() {
-  return <AuthHero
-    copy={<>Simplify your GST import journey<br />with Tally.</>}
-    illustration={<SecureIdentityIllustration />}
-    tagline="Your GST Data. In Sync with Tally."
-    scriptTagline={<>Safe Data<br />Smarter Business</>}
-  />
-}
-
-function RegisterLeftPanel() {
-  return <AuthHero
-    copy={<>Create your account and start your<br />GST import journey with Tally.</>}
-    illustration={<TallyWorkspaceIllustration />}
-    tagline="Powering Your Business with Tally."
-  />
+function BrandPanel({ registering }) {
+  return <aside className="gx-brand">
+    <div className="gx-logo"><span>GT</span><strong>GSTR 2 Tally</strong></div>
+    <h1>{registering ? 'Set up your account' : 'GST import, in step with Tally'}</h1>
+    <p>{registering ? 'Verify the Connector, read your Tally serial, and register.' : 'Bring your GST returns into TallyPrime with confidence.'}</p>
+    <ul>{FEATURES.map(feature => <li key={feature.title}><span aria-hidden="true">{feature.icon}</span><div><strong>{feature.title}</strong><small>{feature.desc}</small></div></li>)}</ul>
+    <footer>Sai Infosys</footer>
+  </aside>
 }
 
 function UserIcon({ filled }) {
@@ -591,8 +592,8 @@ function ArrowRightIcon() {
   return <svg viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M4 10h12M11 5l5 5-5 5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" /></svg>
 }
 
-function ChevronDownIcon() {
-  return <svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M4 6l4 4 4-4" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" /></svg>
+function KeyIcon() {
+  return <svg viewBox="0 0 20 20" fill="none" aria-hidden="true"><circle cx="7" cy="12" r="3.6" stroke="currentColor" strokeWidth="1.4" /><path d="M9.8 9.4 17 3m-3.4 3 2.4 2.4" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" /></svg>
 }
 
 function ShieldIcon() {
@@ -605,146 +606,6 @@ function BoltIcon() {
 
 function ChartIcon() {
   return <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4 20V10M11 20V4M18 20v-7" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" /></svg>
-}
-
-// The required "secure identity" composition: a soft blurred cloud/blob
-// behind, a dashed orbit ring, sparkles, a vertical identity/document card
-// with a profile avatar, content lines and a "verified" checkmark badge, a
-// gradient shield with a padlock overlapping its bottom-right corner,
-// decorative leaves, and a grounding shadow underneath the whole group.
-function SecureIdentityIllustration() {
-  return <svg className="auth-illustration" viewBox="0 0 360 340" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
-    <defs>
-      <linearGradient id="shieldGrad" x1="0" y1="0" x2="1" y2="1">
-        <stop offset="0" stopColor="#5FC1E6" />
-        <stop offset="1" stopColor="#2596BE" />
-      </linearGradient>
-      <filter id="softBlur" x="-50%" y="-50%" width="200%" height="200%">
-        <feGaussianBlur stdDeviation="16" />
-      </filter>
-    </defs>
-
-    <g filter="url(#softBlur)" opacity=".6">
-      <ellipse cx="195" cy="140" rx="140" ry="108" fill="#DCEFFB" />
-    </g>
-    <ellipse cx="195" cy="270" rx="96" ry="12" fill="#0B2D4D" opacity=".08" />
-    <circle cx="195" cy="150" r="118" fill="none" stroke="#BFE0F3" strokeWidth="1.6" strokeDasharray="5 7" />
-
-    <g fill="#5FC1E6">
-      <path d="M298 78l2.6 6.4 6.4 2.6-6.4 2.6-2.6 6.4-2.6-6.4-6.4-2.6 6.4-2.6Z" />
-      <path d="M320 118l1.7 4 4 1.7-4 1.7-1.7 4-1.7-4-4-1.7 4-1.7Z" />
-      <path d="M84 62l1.7 4 4 1.7-4 1.7-1.7 4-1.7-4-4-1.7 4-1.7Z" />
-    </g>
-
-    <g opacity=".92">
-      <path d="M64 292c-4-36 6-62 23-62 4 13 2 26-4 36" fill="none" stroke="#2596BE" strokeWidth="3" strokeLinecap="round" />
-      <path d="M45 303c10-4 23-2 31 6-8 9-23 8-31-6Z" fill="#2596BE" opacity=".85" />
-      <path d="M51 279c10-6 23-6 31 0-6 10-21 12-31 0Z" fill="#4FB6E0" opacity=".85" />
-      <path d="M57 253c9-5 20-4 27 2-5 9-19 10-27-2Z" fill="#2596BE" opacity=".6" />
-    </g>
-
-    <rect x="108" y="66" width="144" height="198" rx="18" fill="#fff" stroke="#D7EAF7" strokeWidth="2" />
-    <rect x="156" y="52" width="54" height="22" rx="7" fill="#2596BE" />
-    <circle cx="184" cy="112" r="20" fill="#2596BE" />
-    <circle cx="184" cy="105" r="7.2" fill="#fff" />
-    <path d="M171.5 124c2.8-7 6.6-9.8 12.5-9.8s9.7 2.8 12.5 9.8" fill="none" stroke="#fff" strokeWidth="2.6" strokeLinecap="round" />
-    <rect x="130" y="150" width="100" height="7.5" rx="3.75" fill="#DCEFFB" />
-    <rect x="130" y="170" width="78" height="7.5" rx="3.75" fill="#DCEFFB" />
-    <rect x="130" y="190" width="90" height="7.5" rx="3.75" fill="#DCEFFB" />
-    <rect x="130" y="210" width="66" height="7.5" rx="3.75" fill="#DCEFFB" />
-    <rect x="130" y="230" width="84" height="7.5" rx="3.75" fill="#DCEFFB" />
-
-    <g transform="translate(212 66)">
-      <rect width="38" height="38" rx="10" fill="#fff" stroke="#D7EAF7" strokeWidth="2" />
-      <circle cx="19" cy="19" r="13" fill="#2596BE" />
-      <path d="M13 19l4 4 8-8" stroke="#fff" strokeWidth="2.4" fill="none" strokeLinecap="round" strokeLinejoin="round" />
-    </g>
-
-    <g transform="translate(206 186)">
-      <ellipse cx="52" cy="116" rx="46" ry="9" fill="#0B2D4D" opacity=".1" />
-      <path d="M52 0 102 18v36c0 34-20 54-50 66-30-12-50-32-50-66V18Z" fill="url(#shieldGrad)" />
-      <path d="M52 9 92 23v31c0 27-16 43-40 52-24-9-40-25-40-52V23Z" fill="#fff" opacity=".14" />
-      <rect x="28" y="58" width="48" height="36" rx="8" fill="#fff" />
-      <path d="M36 58v-11a16 16 0 0 1 32 0v11" stroke="#fff" strokeWidth="5" fill="none" />
-      <circle cx="52" cy="73" r="5" fill="#0B2D4D" />
-      <rect x="49.5" y="74" width="5" height="11" rx="2.5" fill="#0B2D4D" />
-    </g>
-  </svg>
-}
-
-// Register: a laptop running a GST dashboard, a floating "Tally" checklist
-// card overlapping it, a cloud-upload badge above, and a gear -- reusing the
-// same blur/gradient/leaves/dots vocabulary as the Login illustration so the
-// two pages read as one consistent illustration style.
-function TallyWorkspaceIllustration() {
-  return <svg className="auth-illustration" viewBox="0 0 340 300" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
-    <defs>
-      <linearGradient id="cloudGrad" x1="0" y1="0" x2="1" y2="1">
-        <stop offset="0" stopColor="#4FB6E0" />
-        <stop offset="1" stopColor="#2596BE" />
-      </linearGradient>
-      <filter id="softBlur2" x="-50%" y="-50%" width="200%" height="200%">
-        <feGaussianBlur stdDeviation="14" />
-      </filter>
-    </defs>
-
-    <g filter="url(#softBlur2)" opacity=".55">
-      <ellipse cx="185" cy="150" rx="128" ry="98" fill="#DCEFFB" />
-    </g>
-    <circle cx="270" cy="70" r="5" fill="#BFE0F3" />
-    <circle cx="295" cy="105" r="3" fill="#BFE0F3" />
-    <circle cx="60" cy="90" r="4" fill="#BFE0F3" />
-
-    <g opacity=".9">
-      <path d="M52 268c-4-32 5-54 20-54 4 11 2 22-3 32" fill="none" stroke="#2596BE" strokeWidth="3" strokeLinecap="round" />
-      <path d="M35 278c9-4 20-2 27 5-7 8-20 7-27-5Z" fill="#2596BE" opacity=".85" />
-      <path d="M40 258c9-5 20-5 27 0-5 9-18 11-27 0Z" fill="#4FB6E0" opacity=".85" />
-    </g>
-
-    <ellipse cx="180" cy="252" rx="98" ry="9" fill="#0B2D4D" opacity=".08" />
-
-    <rect x="88" y="128" width="176" height="112" rx="9" fill="#0B2D4D" />
-    <rect x="96" y="136" width="160" height="88" rx="4" fill="#fff" />
-    <rect x="150" y="240" width="16" height="10" fill="#0B2D4D" />
-    <rect x="126" y="250" width="64" height="6" rx="3" fill="#0B2D4D" opacity=".7" />
-    <rect x="104" y="144" width="34" height="16" rx="4" fill="#2596BE" />
-    <rect x="106" y="168" width="10" height="34" fill="#DCEFFB" />
-    <rect x="120" y="180" width="10" height="22" fill="#4FB6E0" />
-    <rect x="134" y="160" width="10" height="42" fill="#2596BE" />
-    <rect x="148" y="172" width="10" height="30" fill="#DCEFFB" />
-
-    <g transform="translate(178 148)">
-      <rect width="76" height="88" rx="8" fill="#fff" stroke="#D7EAF7" strokeWidth="2" />
-      <text x="38" y="24" textAnchor="middle" fontSize="15" fontWeight="700" fill="#2596BE" fontFamily="inherit">Tally</text>
-      <rect x="10" y="36" width="14" height="14" rx="4" fill="#2596BE" />
-      <path d="M13.5 43l2.5 2.5 5-5.5" stroke="#fff" strokeWidth="1.6" fill="none" strokeLinecap="round" strokeLinejoin="round" />
-      <rect x="30" y="40" width="34" height="6" rx="3" fill="#DCEFFB" />
-      <rect x="10" y="56" width="14" height="14" rx="4" fill="#2596BE" />
-      <path d="M13.5 63l2.5 2.5 5-5.5" stroke="#fff" strokeWidth="1.6" fill="none" strokeLinecap="round" strokeLinejoin="round" />
-      <rect x="30" y="60" width="34" height="6" rx="3" fill="#DCEFFB" />
-      <rect x="10" y="76" width="14" height="14" rx="4" fill="#2596BE" />
-      <path d="M13.5 83l2.5 2.5 5-5.5" stroke="#fff" strokeWidth="1.6" fill="none" strokeLinecap="round" strokeLinejoin="round" />
-      <rect x="30" y="80" width="34" height="6" rx="3" fill="#DCEFFB" />
-    </g>
-
-    <g transform="translate(152 70)">
-      <ellipse cx="30" cy="24" rx="30" ry="20" fill="url(#cloudGrad)" />
-      <ellipse cx="12" cy="28" rx="16" ry="13" fill="url(#cloudGrad)" />
-      <ellipse cx="50" cy="28" rx="16" ry="13" fill="url(#cloudGrad)" />
-      <path d="M30 16v20M22 26l8-8 8 8" stroke="#fff" strokeWidth="3" fill="none" strokeLinecap="round" strokeLinejoin="round" />
-    </g>
-
-    <g transform="translate(232 208)">
-      <circle cx="24" cy="24" r="24" fill="#2596BE" />
-      <circle cx="24" cy="24" r="9" fill="#fff" />
-      {Array.from({ length: 8 }).map((_, index) => {
-        const angle = (index * Math.PI) / 4
-        const x1 = 24 + Math.cos(angle) * 16, y1 = 24 + Math.sin(angle) * 16
-        const x2 = 24 + Math.cos(angle) * 22, y2 = 24 + Math.sin(angle) * 22
-        return <line key={index} x1={x1} y1={y1} x2={x2} y2={y2} stroke="#fff" strokeWidth="4" strokeLinecap="round" />
-      })}
-    </g>
-  </svg>
 }
 
 function Field({ label, error, children, icon }) {

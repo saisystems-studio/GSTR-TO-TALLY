@@ -1068,7 +1068,7 @@ function TallyConnectionIndicator({ status }) {
           <strong>{link.code === 'CONNECTOR_OTHER_ACCOUNT' ? 'Connector Paired With Another Account' : 'Reconnect This Browser'}</strong>
           <p>{link.error}</p>
           {link.ticket && <button type="button" className="connector-download-button" onClick={switchAccount}>Switch This PC to My Account</button>}
-          {link.code === 'CONNECTOR_UPDATE_REQUIRED' && status?.connector_known === false && <a className="connector-download-button" href={status?.download_url || '/gstr2tally/downloads/GSTR2TallyConnectorSetup.exe'} download>Download Connector</a>}
+          {!import.meta.env.VITE_BACKEND_ORIGIN && link.code === 'CONNECTOR_UPDATE_REQUIRED' && status?.connector_known === false && <a className="connector-download-button" href={status?.download_url || '/gstr2tally/downloads/GSTR2TallyConnectorSetup.exe'} download>Download Connector</a>}
           <button type="button" className="connector-download-button" onClick={relink}>Retry</button>
         </section>}
         <ConnectorStatusPanel view={view} health={health} licenseBlocked={licenseBlocked} hint={hint}
@@ -1111,7 +1111,7 @@ function ConnectorStatusPanel({ view, health, licenseBlocked, hint, pairBusy, pa
     <p>{pairBusy ? 'Pairing… waiting for the Connector to confirm.' : view.message}</p>
     {!pairBusy && (pairError || blocked) && <p role="alert">{pairError || blocked}</p>}
     {diagnosis && <><p role="alert">{diagnosis.hint}</p><p><small>Tried {diagnosis.url} from {diagnosis.pageOrigin}. Result: {diagnosis.error} ({diagnosis.code})</small></p></>}
-    {view.action === 'download' && <>
+    {!import.meta.env.VITE_BACKEND_ORIGIN && view.action === 'download' && <>
       {downloadStarted && <p>Open the downloaded setup, click Install, then click Retry.</p>}
       <a className="connector-download-button" href={view.downloadUrl || '/gstr2tally/downloads/GSTR2TallyConnectorSetup.exe'} download onClick={() => setDownloadStarted(true)}>Download Connector</a>
     </>}

@@ -732,7 +732,8 @@ class TallyValidationTests(SimpleTestCase):
         self.assertTrue(_voucher_balance(value)["balanced"])
         xml = ET.fromstring(build_voucher(value, "D"))
         xml_entries = {entry.findtext("LEDGERNAME"): entry.findtext("AMOUNT") for entry in xml.findall(".//LEDGERENTRIES.LIST")}
-        self.assertEqual(xml_entries["Round Off"], "-0.01")
+        self.assertEqual(xml_entries["Round Off"], "0.01")   # Sales debits the party, so Round Off is credited
+        self.assertEqual(sum(Decimal(e.findtext("AMOUNT")) for e in xml.findall(".//LEDGERENTRIES.LIST")), Decimal("0.00"))
         json_payload = build_json_voucher(value, "D")
         json_entries = {entry["ledgername"]: entry["amount"] for entry in json_payload["tallymessage"][0]["ledgerentries"]}
         self.assertEqual(json_entries["Round Off"], "0.01")

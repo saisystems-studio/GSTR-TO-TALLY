@@ -22,7 +22,7 @@ test('root App delegates /superadmin paths to the isolated Super Admin app', () 
   const app = readFileSync(resolve(srcRoot, 'App.jsx'), 'utf8')
 
   assert.match(app, /SuperAdminApp/, 'App should import/render SuperAdminApp')
-  assert.match(app, /pathname\.startsWith\('\/superadmin'\)/, 'App should route /superadmin separately')
+  assert.match(app, /currentPath\(\)\.startsWith\('\/superadmin'\)/, 'App should route /superadmin separately')
 })
 
 test('super admin login does not force password change before dashboard', () => {
@@ -94,7 +94,7 @@ test('super admin shell supports compact profile and collapsible sidebar', () =>
 
   assert.match(shell, /superadmin_sidebar_collapsed/, 'sidebar collapse state should persist in localStorage')
   assert.match(shell, /is-sidebar-collapsed/, 'workspace should expose collapsed state for layout resizing')
-  assert.match(shell, />☰<\/button>/, 'topbar toggle should use a hamburger icon')
+  assert.match(shell, /sa-hamburger/, 'topbar toggle should use a hamburger icon')
   assert.match(shell, /sa-mobile-sidebar-backdrop/, 'mobile drawer should close from a backdrop click')
   assert.doesNotMatch(shell, />ME<\/button>/, 'hamburger should not display the old ME text')
 
@@ -116,10 +116,11 @@ test('step 3 verification popup blocks master confirmation on verification failu
   const popup = readFileSync(resolve(srcRoot, 'components', 'gst-tally', 'Step3Verification.jsx'), 'utf8')
   const verification = readFileSync(resolve(srcRoot, 'utils', 'step3Verification.js'), 'utf8')
   assert.match(page, /Step3Verification/, 'Step 3 must render the verification popup')
-  assert.match(popup, /step3Ready\(licenseResult\)/, 'Confirmation must require all independent checks')
-  assert.match(popup, /disabled=\{!complete \|\| confirmDone\}/, 'Incomplete verification must disable confirmation')
+  assert.match(popup, /step3Complete\(licenseResult, local\)/, 'Confirmation must require all independent checks including pairing')
+  assert.match(popup, /disabled=\{!complete \|\| confirmDone \|\| confirmLoading\}/, 'Incomplete verification must disable confirmation')
   assert.match(popup, /errors\.map/, 'Every reported problem must be visible')
   assert.match(popup, /PRODUCT_LICENSE_NOT_CONFIGURED/, 'Missing registration must be explained')
   assert.match(verification, /registered_serial/, 'Registered serial must be visible')
   assert.match(verification, /detected_serial/, 'Detected serial must be visible')
 })
+

@@ -32,7 +32,7 @@ from gst_tally.services.company import (
     financial_year_details,
     resolve_verified_company_gstin,
 )
-from .client import TallyClient, TallyConnectionError
+from .client import TallyClient, TallyConnectionError, UNBALANCED_VOUCHER_CODE
 from .error_messages import normalize_tally_error
 from .connection import bulk_masters, connection_status, existing_masters, ledger_details
 from .odbc import (
@@ -63,7 +63,7 @@ from .json_master_builder import (
     build_json_master,
 )
 from .json_voucher_builder import build_json_voucher
-from .validators import INVOICE_ROUNDING_TOLERANCE, dec, money, validate_voucher
+from .validators import INVOICE_ROUNDING_TOLERANCE, dec, money, unbalanced_vouchers, validate_voucher
 from .voucher_builder import build_voucher
 from .batch_import import batch_response_is_complete, iter_voucher_batches
 from . import voucher_verification as voucher_verification_module
@@ -1363,6 +1363,57 @@ def _voucher_balance(voucher):
         "credit_total": str(credits),
         "difference": str(difference),
     }
+
+
+def _xml_balance_error(voucher, company, period=None):
+    """"" when the XML that would actually be sent balances, otherwise why this voucher must not be sent."""
+    unbalanced = unbalanced_vouchers(build_voucher(voucher, company, period))
+    if not unbalanced:
+        return ""
+    return (f"Voucher XML does not balance: its ledger entries total {unbalanced[0][1]} instead of 0.00. "
+            "The voucher was not sent to Tally.")
+
+
+def _tally_answered(response):
+    """False only for a write whose answer was lost (see _send_voucher_chunk)."""
+    return bool(response.raw or response.created or response.altered or response.errors or response.exceptions
+                or response.cancelled or response.ignored)
+
+
+def _answer_record(response):
+    if not _tally_answered(response):
+        return ""
+    return response.raw or (f"CREATED={response.created} ALTERED={response.altered} ERRORS={response.errors} "
+                            f"IGNORED={response.ignored} EXCEPTIONS={response.exceptions} CANCELLED={response.cancelled}")
+
+
+def _blocks_resend(mapping):
+    """A voucher whose earlier write may already be in Tally is never sent again automatically."""
+    status = mapping.get("import_status")
+    if status not in ("Unknown", WRITE_ACCEPTED_PENDING_DB_STATUS):
+        return False
+    if mapping.get("tally_voucher_identifier"):
+        return True
+    # No identifier: a stored Tally answer means the outcome is unresolved; a lost answer keeps the earlier retry behaviour.
+    return status == WRITE_ACCEPTED_PENDING_DB_STATUS and bool(mapping.get("raw_response"))
+
+
+def _reported_rejections(response):
+    """Rejections Tally itself counted. Read from the raw reply because the parser adds ERRORS=1 when there is only text."""
+    try:
+        root = ET.fromstring(response.raw)
+        counters = [root.findtext(f".//{name}") for name in ("ERRORS", "EXCEPTIONS", "CANCELLED")]
+        if any(value is not None for value in counters):
+            return sum(int(value or 0) for value in counters)
+    except (ET.ParseError, TypeError, ValueError):
+        pass
+    return response.errors + response.exceptions + response.cancelled
+
+
+def _same_voucher_date(record, voucher):
+    """Only a Tally date in its own YYYYMMDD form can rule a record out; other report formats are not compared."""
+    found = str(record.get("date") or "").strip()
+    return not (len(found) == 8 and found.isdigit()) or found == str(voucher.get("invoice_date", ""))[:10].replace("-", "")
 
 
 def _voucher_diagnostics(
@@ -3348,11 +3399,15 @@ def _financial_year_mismatch_result(voucher, invoice_fy, tally_fy):
 
 
 def _persist_confirmed_batch(client, batch, batch_items, response, target_name, key_for, invoices_by_id, out_rows, note=""):
-    """Records one Tally batch write. A voucher is Imported ONLY when Tally's batch
-    response was clean AND a read-back query of the target company finds that exact
-    voucher (number/reference + type + party). Anything else is stored as
-    "Write Accepted - Verification Pending" with the exact reason, and is never
-    resent automatically. Returns (confirmed_count, pending_count)."""
+    """Records one Tally batch write. Each voucher is resolved on its own evidence:
+
+    * Imported -- a read-back of the target company finds that exact voucher (number/reference, type, party, date).
+    * Tally Failed -- the read-back is valid, the vouchers found equal Tally's CREATED+ALTERED count and the vouchers not
+      found equal Tally's rejection count. Such a voucher carries no Tally identifier and may be retried.
+    * "Write Accepted - Verification Pending" -- anything else. Never resent automatically.
+
+    A batch reply has a single LASTVCHID, so it is never copied onto a voucher unless the batch held only that voucher.
+    Returns (confirmed_count, pending_count)."""
     from datetime import date as _date
     matches, read_error = {}, ""
     dates = []
@@ -3367,12 +3422,24 @@ def _persist_confirmed_batch(client, batch, batch_items, response, target_name, 
         try:
             check = query_vouchers(client, target_name, min(dates), max(dates), operation="batch_read_back")
             if check.get("query_valid"):
-                tally_vouchers = check.get("vouchers") or []
-                matches = {item["invoice_id"]: find_voucher(tally_vouchers, item) for item in batch_items}
+                claimed = set()
+                for item in batch_items:
+                    match = find_voucher([r for r in check.get("vouchers") or [] if _same_voucher_date(r, item)], item)
+                    if match:
+                        identity = match.get("guid") or match.get("master_id") or id(match)
+                        if identity not in claimed:   # one Tally voucher can confirm only one source invoice
+                            claimed.add(identity)
+                            matches[item["invoice_id"]] = match
             else:
                 read_error = check.get("reason") or "The read-back query of the target company was not valid."
         except TallyConnectionError as exc:
             read_error = f"Read-back query failed: {exc}"
+    unfound = len(batch_items) - len(matches)
+    rejection_proven = bool(not read_error and unfound and not response.ignored
+                            and response.created + response.altered == len(matches)
+                            and _reported_rejections(response) == unfound)
+    own_id = response.last_vch_id if len(batch_items) == 1 and response.accepted else ""
+    tally_said = (response.line_error or response.exception_text or response.description or response.error or "").strip()
     imported_at = timezone.now()
     confirmed = pending = 0
     for voucher in batch_items:
@@ -3381,40 +3448,49 @@ def _persist_confirmed_batch(client, batch, batch_items, response, target_name, 
         row = {"invoice_no": voucher["invoice_number"], "date": voucher["invoice_date"],
                "party": voucher["party"]["name"], "gstin": voucher["party"]["gstin"],
                "voucher_type": voucher.get("voucher_type", "Sales")}
+        mapping = {"batch": batch, "invoice_id": voucher["invoice_id"], "source_invoice_number": voucher["invoice_number"],
+                   "party_gstin": voucher["party"]["gstin"], "tally_company": target_name}
         if match:
-            identifier = match.get("master_id") or response.last_vch_id
+            identifier = match.get("master_id") or match.get("identifier") or own_id
             TallyVoucherMapping.objects.update_or_create(
                 idempotency_key=key,
-                defaults={"batch": batch, "invoice_id": voucher["invoice_id"],
-                          "source_invoice_number": voucher["invoice_number"],
-                          "party_gstin": voucher["party"]["gstin"], "tally_company": target_name,
-                          "tally_voucher_identifier": identifier,
+                defaults={**mapping, "tally_voucher_identifier": identifier,
                           "import_status": "Imported", "error_message": "", "imported_at": imported_at})
             _update_registry_from_result(batch, voucher, "Imported", "Tally accepted the write and the voucher was confirmed by read-back.",
                                          voucher_identifier=identifier, invoices_by_id=invoices_by_id)
             out_rows.append({**row, "status": "Imported",
                              "reason": ("Confirmed in Tally by read-back. " + note).strip(), "voucher_identifier": identifier})
             confirmed += 1
+            continue
+        if rejection_proven:
+            status, db_status, identifier = "Tally Failed", "Failed", ""
+            error_code = _write_error_code(response)
+            reason = (f"Tally rejected this voucher: it is not in company '{target_name}' on read-back, and Tally's reply "
+                      f"accounts for it as rejected (sent={len(batch_items)} created={response.created} altered={response.altered} "
+                      f"errors={response.errors} exceptions={response.exceptions} cancelled={response.cancelled}). It can be retried.")
         else:
-            tally_said = (response.line_error or response.exception_text or response.description or response.error or "").strip()
+            status, db_status, identifier = WRITE_ACCEPTED_PENDING_STATUS, WRITE_ACCEPTED_PENDING_DB_STATUS, own_id
+            error_code = "TALLY_WRITE_ACCEPTED_VERIFICATION_PENDING"
             reason = ((note + " ") if note else "") + (read_error or f"This voucher was not found in company '{target_name}' on read-back.")
-            if tally_said:   # Tally's own words for the exact failure reason
-                reason = f"{reason} Tally said: {tally_said}"[:900]
-            TallyVoucherMapping.objects.update_or_create(
-                idempotency_key=key,
-                defaults={"batch": batch, "invoice_id": voucher["invoice_id"],
-                          "source_invoice_number": voucher["invoice_number"],
-                          "party_gstin": voucher["party"]["gstin"], "tally_company": target_name,
-                          "tally_voucher_identifier": response.last_vch_id,
-                          "import_status": WRITE_ACCEPTED_PENDING_DB_STATUS, "error_message": reason, "imported_at": None})
-            _update_registry_from_result(batch, voucher, WRITE_ACCEPTED_PENDING_STATUS, reason,
-                                         error_code="TALLY_WRITE_ACCEPTED_VERIFICATION_PENDING",
-                                         voucher_identifier=response.last_vch_id, invoices_by_id=invoices_by_id)
-            out_rows.append({**row, "status": WRITE_ACCEPTED_PENDING_STATUS, "reason": reason,
-                             "voucher_identifier": response.last_vch_id or ""})
+        if tally_said:   # Tally's own words for the exact failure reason
+            reason = f"{reason} Tally said: {tally_said}"
+        reason = reason[:900]
+        TallyVoucherMapping.objects.update_or_create(
+            idempotency_key=key,
+            defaults={**mapping, "tally_voucher_identifier": identifier, "import_status": db_status,
+                      "raw_response": _answer_record(response), "error_message": reason, "imported_at": None})
+        _update_registry_from_result(batch, voucher, status, reason, error_code=error_code,
+                                     voucher_identifier=identifier, invoices_by_id=invoices_by_id)
+        out_row = {**row, "status": status, "reason": reason, "voucher_identifier": identifier}
+        if rejection_proven:
+            logger.warning("TALLY VOUCHER REJECTED batch_id=%s invoice_no=%s company=%s", batch.id, voucher["invoice_number"], target_name)
+            out_row.update(error_code=error_code, write_accepted=False, user_error=normalize_tally_error(
+                error_code=error_code, technical_message=reason, invoice_no=voucher.get("invoice_number", ""),
+                party=voucher["party"]["name"], date=voucher.get("invoice_date", "")))
+        else:
             pending += 1
+        out_rows.append(out_row)
     return confirmed, pending
-
 
 
 UNCERTAIN_WRITE_SETTLE_SECONDS = 20
@@ -3427,7 +3503,8 @@ def _send_voucher_chunk(client, payload):
         return client.import_data_batch(payload), ""
     except TallyConnectionError as exc:
         if not _is_relay(client) or exc.code in (
-                "TALLY_AGENT_WRITE_NOT_SENT", "TALLY_AGENT_UNRESPONSIVE", "TALLY_AGENT_OFFLINE", "TALLY_AGENT_SCOPE_MISMATCH"):
+                "TALLY_AGENT_WRITE_NOT_SENT", "TALLY_AGENT_UNRESPONSIVE", "TALLY_AGENT_OFFLINE", "TALLY_AGENT_SCOPE_MISMATCH",
+                UNBALANCED_VOUCHER_CODE):
             raise   # definitely not sent
         logger.warning("Voucher write outcome unknown; resolving by read-back: %s", exc)
         time.sleep(UNCERTAIN_WRITE_SETTLE_SECONDS)   # Tally may still be finishing the import
@@ -4630,6 +4707,7 @@ def import_batch(batch, client=None, progress_callback=None, should_pause_callba
                 "tally_voucher_identifier",
                 "import_status",
                 "error_message",
+                "raw_response",
             )
         }
     logger.info("IMPORT PRECHECK COMPLETE batch_id=%s new_count=%s duplicate_count=%s",
@@ -4657,6 +4735,7 @@ def import_batch(batch, client=None, progress_callback=None, should_pause_callba
         and not failed_master_names
         and not unknown_masters
         and all(_voucher_balance(v)["balanced"] for v in clean_batch_candidates)
+        and not any(_xml_balance_error(v, target_name, required_period) for v in clean_batch_candidates)
     )
     if clean_batch_possible:
         batch_chunks = iter_voucher_batches(
@@ -4723,16 +4802,19 @@ def import_batch(batch, client=None, progress_callback=None, should_pause_callba
             len(clean_batch_candidates), batch_count, total_xml_bytes, batch_elapsed_ms,
             tally_elapsed_ms, persistence_elapsed_ms, batch_count,
         )
+        rejected_total = sum(1 for r in batch_results if r["status"] == "Tally Failed")
         if paused:
-            imported_count = len(batch_results)
-            counts = {"total": len(vouchers), "eligible": len(clean_batch_candidates), "attempted": imported_count,
-                      "imported": imported_count, "already_imported": 0, "failed": 0, "skipped": 0,
-                      "total_eligible": len(clean_batch_candidates), "remaining": len(clean_batch_candidates) - imported_count}
+            sent_count = len(batch_results)
+            imported_count = sum(1 for r in batch_results if r["status"] == "Imported")
+            counts = {"total": len(vouchers), "eligible": len(clean_batch_candidates), "attempted": sent_count,
+                      "imported": imported_count, "already_imported": 0, "failed": rejected_total, "tally_failed": rejected_total,
+                      "verification_pending": sum(1 for r in batch_results if r["status"] == WRITE_ACCEPTED_PENDING_STATUS), "skipped": 0,
+                      "total_eligible": len(clean_batch_candidates), "remaining": len(clean_batch_candidates) - sent_count}
             if batch.company_import_summary_id:
                 update_company_import_summary(batch.company_import_summary)
             return {"batch_id": batch.id, "file_type": batch.file_type, **import_outcome(counts),
                     "import_status": "Import Paused", "paused": True,
-                    "processed_before_pause": imported_count, "results": batch_results,
+                    "processed_before_pause": sent_count, "results": batch_results,
                     "summary": counts, "batch_count": batch_count, "tally_post_requests": batch_count,
                     "tally_verification_requests": 0, "message": "Import paused between Tally batches."}
         if ambiguous_chunk is None:
@@ -4768,15 +4850,18 @@ def import_batch(batch, client=None, progress_callback=None, should_pause_callba
         batch_results.extend(unresolved_rows)
         counts = {"total": len(vouchers), "eligible": len(clean_batch_candidates), "attempted": len(clean_batch_candidates),
                   "imported": sum(1 for r in batch_results if r["status"] == "Imported"), "verification_pending": sum(1 for r in batch_results if r["status"] == WRITE_ACCEPTED_PENDING_STATUS), "already_imported": 0,
-                  "failed": 0, "unknown": len(unresolved_rows), "skipped": 0,
+                  "failed": rejected_total, "tally_failed": rejected_total, "unknown": len(unresolved_rows), "skipped": 0,
                   "total_eligible": len(clean_batch_candidates), "remaining": 0}
         if batch.company_import_summary_id:
             update_company_import_summary(batch.company_import_summary)
+        import_status, message = "Partial Import", "Tally returned an ambiguous batch response; verify before retrying."
+        if not unresolved_rows and not counts["verification_pending"]:
+            import_status, message = _step6_outcome(counts)   # every voucher was resolved: say what actually happened
         return {"batch_id": batch.id, "file_type": batch.file_type, **import_outcome(counts),
-                "import_status": "Partial Import", "paused": False,
+                "import_status": import_status, "paused": False,
                 "processed_before_pause": len(batch_results), "results": batch_results,
                 "summary": counts, "batch_count": batch_count, "tally_post_requests": batch_count,
-                "tally_verification_requests": 0, "message": "Tally returned an ambiguous batch response; verify before retrying."}
+                "tally_verification_requests": 0, "message": message}
     # Hybrid fast path. The all-or-nothing batch write above is disabled by a
     # single ineligible/duplicate voucher or any prior partial run, which pushed
     # the whole batch onto the slow one-write-plus-one-query-back-per-voucher
@@ -4799,12 +4884,12 @@ def import_batch(batch, client=None, progress_callback=None, should_pause_callba
                 continue
             if not _voucher_balance(candidate)["balanced"]:
                 continue
+            if _xml_balance_error(candidate, target_name, required_period):
+                continue  # reported, and not sent, by the per-voucher path
             mapping = existing_mappings.get(_mapping_key(batch, target_name, _key(company["gstin"], candidate, batch.company_scope_id or scope_id)))
             # Same rule as the per-voucher path: Tally accepted it earlier but it cannot be found -> never resent.
             # A local row with no Tally identifier and no Tally voucher never reached the books.
-            if mapping and (not preflight.get("query_valid") or (
-                    mapping.get("import_status") in ("Unknown", WRITE_ACCEPTED_PENDING_DB_STATUS)
-                    and mapping.get("tally_voucher_identifier"))):
+            if mapping and (not preflight.get("query_valid") or _blocks_resend(mapping)):
                 continue
             if find_voucher(tally_vouchers, candidate):
                 continue
@@ -5290,11 +5375,7 @@ def import_batch(batch, client=None, progress_callback=None, should_pause_callba
         # connection-timeout "Unknown" (see the TallyConnectionError handler
         # below, which never sets it) -- so a blank identifier still falls
         # through to a normal write attempt, unchanged.
-        if (
-            existing
-            and existing.get("import_status") in ("Unknown", WRITE_ACCEPTED_PENDING_DB_STATUS)
-            and existing.get("tally_voucher_identifier")
-        ):
+        if existing and _blocks_resend(existing):
             try:
                 recheck = verify_voucher_with_retry(
                     client,
@@ -5445,6 +5526,25 @@ def import_batch(batch, client=None, progress_callback=None, should_pause_callba
                 settings.TALLY_WRITE_FORMAT,
                 safe_decode(request_payload),
             )
+            unbalanced = unbalanced_vouchers(request_payload)
+            if unbalanced:
+                reason = (f"Voucher XML does not balance: its ledger entries total {unbalanced[0][1]} instead of 0.00. "
+                          "The voucher was not sent to Tally.")
+                logger.error("IMPORT BLOCKED UNBALANCED XML batch_id=%s invoice_no=%s difference=%s",
+                             batch.id, voucher.get("invoice_number", ""), unbalanced[0][1])
+                _update_registry_from_result(batch, voucher, "Preflight Failed", reason,
+                                             error_code="VOUCHER_NOT_BALANCED", invoices_by_id=invoices_by_id)
+                results.append({**base, "status": "Preflight Failed", "reason": reason, "voucher_identifier": "",
+                                "request_status": "NOT_SENT", "actual_write_attempted": False,
+                                "error_code": "VOUCHER_NOT_BALANCED",
+                                "user_error": normalize_tally_error(
+                                    error_code="VOUCHER_NOT_BALANCED", technical_message=reason,
+                                    invoice_no=voucher.get("invoice_number", ""), party=voucher["party"]["name"],
+                                    date=voucher.get("invoice_date", ""))})
+                if first_failure is None:
+                    first_failure = _voucher_diagnostics(voucher, status, period_info, stage="pre_write_validation",
+                                                         error_code="VOUCHER_NOT_BALANCED", error_message=reason)
+                continue
             attempted += 1
             logger.info(
                 "TALLY SEND START batch_id=%s chunk_number=single voucher_count=1 invoice_no=%s",
@@ -5477,7 +5577,7 @@ def import_batch(batch, client=None, progress_callback=None, should_pause_callba
             logger.info(
                 "[TRACE] Tally response parsed invoice=%s", voucher["invoice_number"]
             )
-            identifier = response.last_vch_id
+            identifier = response.last_vch_id if response.accepted else ""
             post_check = None
             if response.accepted:
                 try:

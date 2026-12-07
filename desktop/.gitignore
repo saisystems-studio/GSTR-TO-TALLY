@@ -1,0 +1,6 @@
+/.buildvenv/
+/build/
+/stage/
+/prereq/
+/release/*.exe
+__pycache__/

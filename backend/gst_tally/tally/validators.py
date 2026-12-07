@@ -1,6 +1,7 @@
 from decimal import Decimal, ROUND_HALF_UP
 from datetime import date
 import re
+from xml.etree import ElementTree as ET
 
 ZERO = Decimal("0")
 PAISE = Decimal("0.01")
@@ -43,6 +44,35 @@ def dec(value):
     except Exception: return ZERO
 
 def money(value): return dec(value).quantize(PAISE, rounding=ROUND_HALF_UP)
+
+
+def round_off_ledger_amount(voucher):
+    """Signed Tally AMOUNT of the Round Off ledger entry.
+
+    ``rounding_adjustment`` is invoice total minus its components. Tally amounts are credit-positive: a Sales voucher debits
+    the party, so the adjustment is posted with its own sign; a Purchase voucher credits the party, so it is posted reversed.
+    """
+    adjustment = money(voucher.get("rounding_adjustment"))
+    return adjustment if voucher.get("voucher_type", "Sales") == "Sales" else -adjustment
+
+def unbalanced_vouchers(payload):
+    """``[(voucher_number, difference)]`` for every VOUCHER in an outgoing envelope whose ledger entries do not sum to zero.
+
+    Reads the generated XML itself, never the source figures. Envelopes without vouchers (masters, reads) and payloads that
+    are not XML yield nothing.
+    """
+    try:
+        root = ET.fromstring(payload)
+    except (ET.ParseError, TypeError, ValueError):
+        return []
+    found = []
+    for node in root.iter("VOUCHER"):
+        difference = sum((money(entry.findtext("AMOUNT")) for entry in node.findall("LEDGERENTRIES.LIST")), ZERO)
+        if difference:
+            found.append((node.findtext("VOUCHERNUMBER") or "", difference))
+    return found
+
+
 def numeric(value):
     try: Decimal(str(value)); return True
     except (TypeError, ValueError, ArithmeticError): return False
