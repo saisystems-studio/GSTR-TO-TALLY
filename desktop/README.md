@@ -5,7 +5,7 @@
 
 ## Current release (not in Git)
 Installers are too large for Git and are distributed as a file copy.
-- Current release: **1.0.8** (built 2026-12-09), `desktop\release\GSTR2Tally_Setup.exe`, 347,674,217 bytes, SHA-256 `c78ad6e2981e9460ca267cc71d9fc46e58cb5ae76e14dd8fa041e90e3efaef9e` (also in `GSTR2Tally_Setup.sha256.txt`). It is the only installer kept; all older installers were deleted.
+- Current release: **1.0.9** (built 2026-12-09), `desktop\release\GSTR2Tally_Setup.exe`, 347,675,238 bytes, SHA-256 `71c437fcefd177640b88066bfa9c897e5bfd47241d570e47870b523c4c603c8b` (also in `GSTR2Tally_Setup.sha256.txt`). It is the only installer kept; all older installers were deleted.
 - Raise `VERSION` in `src\desktop_common.py` before each build; `build-exe.ps1` overwrites `desktop\release\GSTR2Tally_Setup.exe`.
 
 ## Install (customer)
