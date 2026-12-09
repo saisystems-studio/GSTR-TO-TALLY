@@ -1,4 +1,5 @@
 import os
+from corsheaders.defaults import default_headers
 from datetime import timedelta
 from pathlib import Path
 
@@ -29,6 +30,8 @@ INSTALLED_APPS = [
 ]
 MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware", "corsheaders.middleware.CorsMiddleware",
+    # AES-256-GCM browser payloads; opt-in per request, so the Connector's endpoints are served unchanged.
+    "gst_tally.payload_encryption.PayloadEncryptionMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware", "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware", "django.contrib.auth.middleware.AuthenticationMiddleware",
     "django.contrib.messages.middleware.MessageMiddleware", "django.middleware.clickjacking.XFrameOptionsMiddleware",
@@ -73,6 +76,9 @@ USE_TZ = True
 STATIC_URL = "static/"
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 CORS_ALLOWED_ORIGINS = [x.strip() for x in env("CORS_ALLOWED_ORIGINS", "http://localhost:5173").split(",") if x.strip()]
+CORS_ALLOW_HEADERS = [*default_headers, "x-device-id", "x-trusted-device-token", "x-device-fingerprint",
+                      "x-enc-ticket", "x-enc-iv", "x-enc-body", "x-enc-content-type"]
+CORS_EXPOSE_HEADERS = ["x-enc-iv", "x-enc-content-type", "x-enc-error", "content-disposition", "retry-after"]
 REST_FRAMEWORK = {
     "DEFAULT_AUTHENTICATION_CLASSES": ("nexus_auth.authentication.NexusAwareJWTAuthentication",),
     "DEFAULT_PERMISSION_CLASSES": ("rest_framework.permissions.IsAuthenticated",),

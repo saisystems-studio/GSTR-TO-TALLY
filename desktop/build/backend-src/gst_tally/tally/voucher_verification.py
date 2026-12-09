@@ -14,6 +14,7 @@ from .read_requests import (build_daybook_query_xml, build_voucher_query_xml,
                             DAY_BOOK_REPORT, VOUCHER_COLLECTION, tally_date)
 from .read_parsers import parse_daybook_export, parse_voucher_query_response
 from .client import TallyClient
+from .validators import round_off_ledger_amount
 
 logger = logging.getLogger(__name__)
 
@@ -360,21 +361,19 @@ def _verification_details(voucher, match):
                                        "actual": str(_number(actual.get("amount")))})
 
     # Round Off is its own accounting entry -- never folded into the taxable/
-    # tax buckets above -- compared using build_voucher's own sign convention
-    # (Round Off is written as -rounding_adjustment; see voucher_builder.py),
-    # so both a positive and a negative round-off are handled correctly.
-    expected_round_off = _signed(voucher.get("rounding_adjustment"))
+    # tax buckets above -- compared using the same voucher-type sign rule
+    # build_voucher writes it with (round_off_ledger_amount).
+    expected_signed = round_off_ledger_amount(voucher)
     actual_round_off_entry = next((row for row in actual_entries if _ledger_kind(row.get("ledger")) == "round_off"), None)
     round_off_mismatch = None
-    if expected_round_off and not actual_round_off_entry:
-        round_off_mismatch = {"expected": str(-expected_round_off), "actual": "0.00", "difference": str(expected_round_off)}
-    elif expected_round_off and actual_round_off_entry:
+    if expected_signed and not actual_round_off_entry:
+        round_off_mismatch = {"expected": str(expected_signed), "actual": "0.00", "difference": str(-expected_signed)}
+    elif expected_signed:
         actual_signed = _signed(actual_round_off_entry.get("amount"))
-        expected_signed = -expected_round_off
         if abs(actual_signed - expected_signed) > AMOUNT_TOLERANCE:
             round_off_mismatch = {"expected": str(expected_signed), "actual": str(actual_signed),
                                   "difference": str((actual_signed - expected_signed).quantize(Decimal("0.01")))}
-    elif not expected_round_off and actual_round_off_entry and abs(_signed(actual_round_off_entry.get("amount"))) > AMOUNT_TOLERANCE:
+    elif actual_round_off_entry and abs(_signed(actual_round_off_entry.get("amount"))) > AMOUNT_TOLERANCE:
         stray = _signed(actual_round_off_entry.get("amount"))
         round_off_mismatch = {"expected": "0.00", "actual": str(stray), "difference": str(stray)}
 
