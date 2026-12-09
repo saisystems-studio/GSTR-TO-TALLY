@@ -27,6 +27,8 @@ class NexusAwareJWTAuthentication(JWTAuthentication):
             if getattr(settings, "NEXUS_ENFORCE", False) and not user.is_staff:
                 raise AuthenticationFailed("Nexus sign-in required.", code="nexus_required")
             return result
+        if link.revoked_reason == "device_replaced":   # "Continue here" was pressed on another device
+            raise AuthenticationFailed("You were signed out because your account was opened on another device.", code="device_replaced")
         if link.revoked_reason:
             raise AuthenticationFailed("This session has ended. Please sign in again.", code="session_revoked")
         if link.lease_until and link.lease_until < timezone.now():

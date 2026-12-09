@@ -54,18 +54,38 @@ export const activateRequestCode = userId => request('/activate/request-code/', 
 export const activateVerify = (userId, activationKey) => request('/activate/verify/', { user_id: userId, activation_key: activationKey })
 export const activateConfirm = async (ticket, confirmTransfer) => saveSession(await request('/activate/confirm/', { ticket, device: device(), confirm_transfer: confirmTransfer }))
 
-// After sign-in: record one app-open (server de-dupes) and poll the authoritative session.
-// A 401 from the session poll means Nexus revoked this device; the caller signs the user out.
-export function startNexusSession(authedFetch, onEnded, intervalMs = 5 * 60 * 1000) {
+// After sign-in: record one app-open (server de-dupes) and check the session every second while the window is visible.
+// When the same account presses "Continue here" on another device this session ends within about a second
+// (the server answers ?live=1 from its database and asks Nexus at most every 10 s). A 401/403 signs the user out.
+export function startNexusSession(authedFetch, onEnded, intervalMs = 1000) {
   let stopped = false
+  let busy = false
   const call = (path, method = 'GET') => authedFetch(`${BASE}${path}`, { method, headers: { 'Content-Type': 'application/json' }, body: method === 'POST' ? '{}' : undefined })
   const poll = async () => {
-    try { const r = await call('/session/'); if (r.status === 401 || r.status === 403) { if (!stopped) onEnded(); return } } catch { /* offline: server-side lease governs */ }
+    if (stopped || busy || globalThis.document?.visibilityState === 'hidden') return   // hidden tabs are checked the moment they return
+    busy = true
+    try {
+      const r = await call('/session/?live=1')
+      if ((r.status === 401 || r.status === 403) && !stopped) {
+        stopped = true
+        const body = await r.json().catch(() => ({}))
+        onEnded(body?.code)
+      }
+    }
+    catch { /* offline: server-side lease governs */ }
+    finally { busy = false }
   }
+  const onReturn = () => { if (globalThis.document?.visibilityState !== 'hidden') poll() }
+  globalThis.document?.addEventListener?.('visibilitychange', onReturn)
+  globalThis.window?.addEventListener?.('focus', onReturn)
   // One recorded open per browser session (login also records one server-side); refreshes/polls never add more.
   let alreadyOpened = false
   try { alreadyOpened = sessionStorage.getItem('gst-usage-opened') === '1'; sessionStorage.setItem('gst-usage-opened', '1') } catch { /* storage blocked */ }
   if (!alreadyOpened) call('/usage/open/', 'POST').catch(() => {})
   const timer = setInterval(poll, intervalMs)
-  return () => { stopped = true; clearInterval(timer) }
+  return () => {
+    stopped = true; clearInterval(timer)
+    globalThis.document?.removeEventListener?.('visibilitychange', onReturn)
+    globalThis.window?.removeEventListener?.('focus', onReturn)
+  }
 }

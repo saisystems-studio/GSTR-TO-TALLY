@@ -146,15 +146,27 @@ class ResendCredentialsView(PublicView):
                              "code": "email_queued"}, status=202)
 
 
+LIVE_ONLINE_SECONDS = 3   # the window's 1-second check asks the hosted server at most this often; in between the local, signed state answers
+_live_asked = {}
+
+
 class SessionView(APIView):
     def get(self, request):
         link, _ = current_link(request)
         if not link:
             return Response({"detail": "Not a Nexus session.", "code": "nexus_required"}, status=401)
-        verdict = entitlement.online_check(link)
+        live = request.query_params.get("live") == "1"
+        if live and time.monotonic() - _live_asked.get(link.pk, float("-inf")) < LIVE_ONLINE_SECONDS:
+            allowed, reason = entitlement.check(link)
+            if allowed:
+                return Response({"valid": True, "license": link.license})
+            return Response({"valid": False, "detail": entitlement.MESSAGES.get(reason, entitlement.MESSAGES["session_revoked"]), "code": reason}, status=401)
+        _live_asked[link.pk] = time.monotonic()
+        verdict = entitlement.online_check(link, live=live)
         link.refresh_from_db()
         if verdict is False:
-            return Response({"valid": False, "detail": entitlement.MESSAGES["session_revoked"], "code": link.revoked_reason or "session_revoked"}, status=401)
+            code = "device_replaced" if link.revoked_reason == "device_replaced" else (link.revoked_reason or "session_revoked")
+            return Response({"valid": False, "detail": entitlement.MESSAGES.get(code, entitlement.MESSAGES["session_revoked"]), "code": code}, status=401)
         allowed, reason = entitlement.check(link)
         if not allowed:
             return Response({"valid": False, "detail": entitlement.MESSAGES[reason], "code": reason}, status=401)

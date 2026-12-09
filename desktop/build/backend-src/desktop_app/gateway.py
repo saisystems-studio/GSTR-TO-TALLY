@@ -166,7 +166,7 @@ def renewable(link):
         return False
 
 
-ENDED = ("session_revoked", "nexus_required", "lease_expired", "user_not_found")
+ENDED = ("session_revoked", "device_replaced", "nexus_required", "lease_expired", "user_not_found")
 
 
 def authed(link, method, path, body=None, timeout=25):

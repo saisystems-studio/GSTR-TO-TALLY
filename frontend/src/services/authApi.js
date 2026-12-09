@@ -97,6 +97,8 @@ async function refreshAccessOnce() {
 // must never be treated as a retryable 401 -- one refresh-and-retry loop
 // would just repeat forever.
 const USER_NOT_FOUND_MESSAGE = 'Your session is no longer valid. Please sign in again.'
+// "Continue here" was pressed for this account on another device; refreshing can never bring this session back.
+const DEVICE_REPLACED_MESSAGE = 'You were signed out because your account was opened on another device.'
 
 function expireSession(message = '') {
   clearSession()
@@ -117,9 +119,14 @@ export async function authenticatedFetch(url, options = {}) {
   }
   let response = await send(localStorage.getItem(ACCESS_KEY) || '')
   if (response.status === 401) {
-    if (await errorCodeOf(response) === 'user_not_found') {
+    const code = await errorCodeOf(response)
+    if (code === 'user_not_found') {
       expireSession(USER_NOT_FOUND_MESSAGE)
       throw new Error(USER_NOT_FOUND_MESSAGE)
+    }
+    if (code === 'device_replaced') {
+      expireSession(DEVICE_REPLACED_MESSAGE)
+      return response
     }
     try {
       const refreshed = await refreshAccessOnce()

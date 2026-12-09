@@ -115,6 +115,44 @@ class UniversalLoginTests(TestCase):
         self.assertEqual(old.token_enc, "")    # the previous device holds no usable session any more
         self.assertFalse(session_mod.revalidate(old, max_age=0))
 
+    def _old_device_session(self):
+        """A signed-in old device (its own JWT), then the same account presses "Continue here" on DEV1 without Nexus listing revoked_sessions."""
+        with mock.patch("nexus_universal.client.call", fake(ok())):
+            old_login = self.c.post("/api/nexus/login/", {"user_id": "900000001", "password": "p",
+                                                         "device": {"client_device_id": "OLD", "device_name": "Old PC"}}, format="json")
+        old = APIClient()
+        old.credentials(HTTP_AUTHORIZATION=f"Bearer {old_login.json()['access']}")
+        return old
+
+    def test_continue_here_ends_old_session_at_once_even_without_revoked_sessions(self):
+        old = self._old_device_session()
+        self.assertEqual(old.get("/api/nexus/session/?live=1").status_code, 200)
+        with mock.patch("nexus_universal.client.call", fake(ok())):   # AUTH has revoked_sessions: []
+            r = self.c.post("/api/nexus/login/", {"user_id": "900000001", "password": "p", "device": DEV, "confirm_transfer": True}, format="json")
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(NexusLink.objects.get(client_device_id="OLD").revoked_reason, "device_replaced")
+        with mock.patch("nexus_universal.client.call") as nexus:       # answered from the database: no Nexus round trip
+            ended = old.get("/api/nexus/session/?live=1")
+        nexus.assert_not_called()
+        self.assertEqual((ended.status_code, ended.json()["code"]), (401, "device_replaced"))
+
+    def test_plain_login_without_transfer_keeps_other_device(self):
+        old = self._old_device_session()
+        with mock.patch("nexus_universal.client.call", fake(ok())):
+            self.c.post("/api/nexus/login/", {"user_id": "900000001", "password": "p", "device": DEV}, format="json")
+        self.assertEqual(NexusLink.objects.get(client_device_id="OLD").revoked_reason, "")
+        self.assertEqual(old.get("/api/nexus/session/?live=1").status_code, 200)
+
+    def test_live_check_asks_nexus_at_most_every_ten_seconds(self):
+        old = self._old_device_session()
+        with mock.patch("nexus_universal.client.call", return_value={"active": True, "license_state": "ACTIVE"}) as nexus:
+            for _ in range(5):
+                self.assertEqual(old.get("/api/nexus/session/?live=1").status_code, 200)
+        nexus.assert_not_called()                                      # checked at login moments ago
+        NexusLink.objects.filter(client_device_id="OLD").update(last_checked_at=None)
+        with mock.patch("nexus_universal.client.call", return_value={"active": False, "reason": "device_transfer"}):
+            self.assertEqual(old.get("/api/nexus/session/?live=1").status_code, 401)   # ended on another server: seen via Nexus
+
     def test_cancel_keeps_previous_session_and_stays_on_login(self):
         seen = {}
         with mock.patch("nexus_universal.client.call", fake(ok(device_authorize={"status": "CANCELLED", "transferred": False}), seen)):

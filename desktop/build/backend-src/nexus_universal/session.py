@@ -109,7 +109,9 @@ def login(d, device):
     lic = _lic(a.get("license") or v.get("license"), a)
     lic["universal_user_id"] = user_id   # needed by My Profile -> Change Password (Nexus identifies the account by User ID)
     session = service.establish({"user_id": serial, "email": v.get("email", ""), "contact_number": ""}, token, lic, device_id)
-    if a.get("revoked_sessions"):
+    # "Continue here" was confirmed: end every other device's local session now, so its 1-second live check signs it out at once
+    # (not only when Nexus happens to list revoked_sessions).
+    if a.get("revoked_sessions") or body.get("confirm_transfer") is True:
         for link in NexusLink.objects.filter(nexus_user_id=serial).exclude(client_device_id=device_id):
             service.revoke(link, "device_replaced")
     return Response({"license": lic, **session})
@@ -212,6 +214,8 @@ def is_universal_link(link):
 
 
 def revalidate(link, max_age=60, grace=900):
+    if link.revoked_reason or not link.token_enc:   # ended here (logout, "Continue here" elsewhere): never trust the cached answer
+        return False
     now = timezone.now()
     cached_ok = bool((link.license or {}).get("authorized")) and not (link.lease_until and link.lease_until < now)
     if link.last_checked_at and now - link.last_checked_at < timedelta(seconds=max_age):
@@ -230,10 +234,17 @@ def revalidate(link, max_age=60, grace=900):
     return True
 
 
-def session_response(link):
-    if revalidate(link, max_age=0):
+def session_response(link, max_age=0):
+    if revalidate(link, max_age=max_age):
         return Response({"valid": True, "license": link.license})
-    return Response({"valid": False, "detail": "Your session has ended. Please sign in again.", "code": "session_revoked"}, status=401)
+    return ended_response(link)
+
+
+def ended_response(link):
+    """401 for an ended session; code device_replaced when "Continue here" was pressed on another device."""
+    if link.revoked_reason == "device_replaced":
+        return _out("You were signed out because your account was opened on another device.", "device_replaced", 401)
+    return _out("Your session has ended. Please sign in again.", "session_revoked", 401)
 
 
 def logout(link):

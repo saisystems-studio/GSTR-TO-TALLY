@@ -134,7 +134,7 @@ def issue(link, lic):
 def check(link):
     """(allowed, reason) from local, signed information only."""
     if link is None or link.revoked_reason:
-        return False, "session_revoked"
+        return False, "device_replaced" if link is not None and link.revoked_reason == "device_replaced" else "session_revoked"
     if not (link.license or {}).get("authorized"):
         return False, "license_inactive"
     row = DesktopEntitlement.objects.filter(link=link).first()
@@ -152,11 +152,12 @@ def check(link):
     return True, "ok"
 
 
-def online_check(link):
-    """Asks the hosted backend. True = confirmed, False = refused (the link is ended), None = no answer."""
+def online_check(link, live=False):
+    """Asks the hosted backend. True = confirmed, False = refused (the link is ended), None = no answer.
+    live=True uses the hosted 1-second check, which sees "Continue here" on another device at once and asks Nexus at most every 10 s."""
     from nexus_auth import service
     try:
-        reply = gateway.authed(link, "GET", "nexus/session/", timeout=12)
+        reply = gateway.authed(link, "GET", "nexus/session/?live=1" if live else "nexus/session/", timeout=12)
     except gateway.SessionEnded as exc:
         # The server also answers session_revoked while IT cannot reach Nexus. Its refresh endpoint tells the two apart: a session
         # that was really ended can no longer be renewed.
@@ -205,4 +206,5 @@ MESSAGES = {
     "entitlement_invalid": "The saved authorisation is not valid on this PC. Connect to the internet and sign in again.",
     "license_inactive": "Your license is not active.",
     "session_revoked": "This session has ended. Please sign in again.",
+    "device_replaced": "You were signed out because your account was opened on another device.",
 }
