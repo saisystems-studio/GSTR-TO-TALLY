@@ -444,7 +444,8 @@ export default function Login({ onLogin, notice }) {
   })
   const registering = formsReady && mode === 'register'
   return <main className="gx-auth">
-    <ConfirmDialog open={Boolean(transferAsk)} title="Already Active" message={transferAsk?.message} onOk={() => { transferAsk.resolve(true); setTransferAsk(null) }} onCancel={() => { transferAsk.resolve(false); setTransferAsk(null) }} />
+    <ConfirmDialog open={Boolean(transferAsk)} title="Signed in on another device" message={transferAsk?.message}
+      note="Continuing signs out the other device. Unsaved work there may be lost." okLabel="Continue here" cancelLabel="Cancel" onOk={() => { transferAsk.resolve(true); setTransferAsk(null) }} onCancel={() => { transferAsk.resolve(false); setTransferAsk(null) }} />
     <div className={`gx-shell ${registering ? 'gx-shell-register' : ''}`}>
       <BrandPanel registering={registering} />
       <section className="gx-panel">

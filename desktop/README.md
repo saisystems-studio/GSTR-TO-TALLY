@@ -5,9 +5,8 @@
 
 ## Current release (not in Git)
 Installers are too large for Git and are distributed as a file copy.
-- Verified release: **1.0.6**, `_installer\GSTR2Tally_Setup_1.0.6.exe`, 347,658,931 bytes, SHA-256 `ea4da986146bc437f673d663c818b9b674210964801bbf6abcfdd795b11f828a`.
-- `desktop\release\GSTR2Tally_Setup.exe` (and the `.sha256.txt` beside it) is still the older **1.0.3**. Do not distribute it.
-- The source here also holds newer web changes (payload encryption, user data isolation), so a rebuild will not equal 1.0.6. Raise the version before building, and note that `build-exe.ps1` overwrites `desktop\release\GSTR2Tally_Setup.exe`.
+- Current release: **1.0.8** (built 2026-12-09), `desktop\release\GSTR2Tally_Setup.exe`, 347,674,217 bytes, SHA-256 `c78ad6e2981e9460ca267cc71d9fc46e58cb5ae76e14dd8fa041e90e3efaef9e` (also in `GSTR2Tally_Setup.sha256.txt`). It is the only installer kept; all older installers were deleted.
+- Raise `VERSION` in `src\desktop_common.py` before each build; `build-exe.ps1` overwrites `desktop\release\GSTR2Tally_Setup.exe`.
 
 ## Install (customer)
 Run `GSTR2Tally_Setup.exe`, allow the administrator prompt, wait. Afterwards open **GSTR2Tally Desktop** from the desktop; no further prompts. Sign in once with internet.

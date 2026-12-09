@@ -3,7 +3,7 @@
  False,
  True,
  ['E:\\gstr\\desktop\\assets\\app.ico'],
- versioninfo.VSVersionInfo(ffi=versioninfo.FixedFileInfo(filevers=(1, 0, 3, 0), prodvers=(1, 0, 3, 0), mask=0x3f, flags=0x0, OS=0x40004, fileType=1, subtype=0x0, date=(0, 0)), kids=[versioninfo.StringFileInfo([versioninfo.StringTable('040904B0', [versioninfo.StringStruct('CompanyName', 'Sai Infosys'), versioninfo.StringStruct('FileDescription', 'GSTR2Tally Desktop Backend'), versioninfo.StringStruct('FileVersion', '1.0.3'), versioninfo.StringStruct('ProductName', 'GSTR2Tally Desktop'), versioninfo.StringStruct('ProductVersion', '1.0.3'), versioninfo.StringStruct('OriginalFilename', 'GSTR2TallyBackend.exe')])]), versioninfo.VarFileInfo([versioninfo.VarStruct('Translation', [1033, 1200])])]),
+ versioninfo.VSVersionInfo(ffi=versioninfo.FixedFileInfo(filevers=(1, 0, 8, 0), prodvers=(1, 0, 8, 0), mask=0x3f, flags=0x0, OS=0x40004, fileType=1, subtype=0x0, date=(0, 0)), kids=[versioninfo.StringFileInfo([versioninfo.StringTable('040904B0', [versioninfo.StringStruct('CompanyName', 'Sai Infosys'), versioninfo.StringStruct('FileDescription', 'GSTR2Tally Desktop Backend'), versioninfo.StringStruct('FileVersion', '1.0.8'), versioninfo.StringStruct('ProductName', 'GSTR2Tally Desktop'), versioninfo.StringStruct('ProductVersion', '1.0.8'), versioninfo.StringStruct('OriginalFilename', 'GSTR2TallyBackend.exe')])]), versioninfo.VarFileInfo([versioninfo.VarStruct('Translation', [1033, 1200])])]),
  False,
  False,
  b'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<assembly xmlns='
@@ -76,7 +76,7 @@
  [],
  False,
  False,
- 1796189272,
+ 1796831796,
  [('runw.exe',
    'E:\\gstr\\desktop\\.buildvenv\\Lib\\site-packages\\PyInstaller\\bootloader\\Windows-64bit-intel\\runw.exe',
    'EXECUTABLE')],

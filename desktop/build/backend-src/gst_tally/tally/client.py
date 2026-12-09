@@ -8,12 +8,25 @@ from django.conf import settings
 
 from .json_response_parser import parse_json_response
 from .response_parser import parse_response
+from .validators import unbalanced_vouchers
 
 
 class TallyConnectionError(RuntimeError):
     def __init__(self, code, message):
         self.code = code
         super().__init__(message)
+
+
+UNBALANCED_VOUCHER_CODE = "TALLY_VOUCHER_XML_NOT_BALANCED"
+
+
+def assert_vouchers_balanced(payload):
+    """Last line of defence for every voucher write: an unbalanced voucher never leaves this process."""
+    unbalanced = unbalanced_vouchers(payload)
+    if unbalanced:
+        number, difference = unbalanced[0]
+        raise TallyConnectionError(UNBALANCED_VOUCHER_CODE,
+                                   f"Voucher '{number}' XML does not balance (difference {difference}); nothing was sent to Tally.")
 
 
 def endpoint(base_url=None):
@@ -132,10 +145,12 @@ class TallyClient:
                 ) from exc
 
     def import_data(self, payload):
+        assert_vouchers_balanced(payload)
         return parse_response(self.post(payload))
 
     def import_data_batch(self, payload):
         """Send one multi-voucher Import Data envelope over the reused link."""
+        assert_vouchers_balanced(payload)
         return parse_response(self.post(payload))
 
     def import_json(self, payload, object_id="All Masters"):

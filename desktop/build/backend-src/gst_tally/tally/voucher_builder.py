@@ -1,7 +1,7 @@
 from datetime import date
 from xml.etree import ElementTree as ET
 
-from .validators import dec, money
+from .validators import dec, money, round_off_ledger_amount
 from gst_tally.services.company import financial_year_details
 
 
@@ -206,7 +206,7 @@ def build_voucher(voucher, company, period=None):
         _amount(node, "Other Charges", other_charges, positive=(other_charges > 0))
 
     if dec(voucher.get("rounding_adjustment")):
-        _signed_amount(node, "Round Off", -dec(voucher["rounding_adjustment"]))
+        _signed_amount(node, "Round Off", round_off_ledger_amount(voucher))
 
     ET.SubElement(node, "NARRATION").text = (
         "Imported from GST batch; "

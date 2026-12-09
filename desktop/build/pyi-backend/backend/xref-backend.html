@@ -878,6 +878,7 @@ imports:
  &#8226;   <a href="#gst_tally.auth_views">gst_tally.auth_views</a>
  &#8226;   <a href="#gst_tally.connector">gst_tally.connector</a>
  &#8226;   <a href="#gst_tally.connector_context">gst_tally.connector_context</a>
+ &#8226;   <a href="#gst_tally.health_views">gst_tally.health_views</a>
  &#8226;   <a href="#gst_tally.management">gst_tally.management</a>
  &#8226;   <a href="#gst_tally.management.commands">gst_tally.management.commands</a>
  &#8226;   <a href="#gst_tally.management.commands.check_gst_provider">gst_tally.management.commands.check_gst_provider</a>
@@ -941,6 +942,7 @@ imports:
  &#8226;   <a href="#gst_tally.migrations.0048_master_preparation_job">gst_tally.migrations.0048_master_preparation_job</a>
  &#8226;   <a href="#gst_tally.migrations.0049_user_data_isolation">gst_tally.migrations.0049_user_data_isolation</a>
  &#8226;   <a href="#gst_tally.models">gst_tally.models</a>
+ &#8226;   <a href="#gst_tally.payload_encryption">gst_tally.payload_encryption</a>
  &#8226;   <a href="#gst_tally.renderers">gst_tally.renderers</a>
  &#8226;   <a href="#gst_tally.serializers">gst_tally.serializers</a>
  &#8226;   <a href="#gst_tally.services">gst_tally.services</a>
@@ -1724,11 +1726,14 @@ imported by:
  &#8226;   <a href="#cryptography.hazmat.primitives.asymmetric.x25519">cryptography.hazmat.primitives.asymmetric.x25519</a>
  &#8226;   <a href="#cryptography.hazmat.primitives.asymmetric.x448">cryptography.hazmat.primitives.asymmetric.x448</a>
  &#8226;   <a href="#cryptography.hazmat.primitives.ciphers">cryptography.hazmat.primitives.ciphers</a>
+ &#8226;   <a href="#cryptography.hazmat.primitives.ciphers.aead">cryptography.hazmat.primitives.ciphers.aead</a>
  &#8226;   <a href="#cryptography.hazmat.primitives.ciphers.algorithms">cryptography.hazmat.primitives.ciphers.algorithms</a>
  &#8226;   <a href="#cryptography.hazmat.primitives.ciphers.base">cryptography.hazmat.primitives.ciphers.base</a>
  &#8226;   <a href="#cryptography.hazmat.primitives.ciphers.modes">cryptography.hazmat.primitives.ciphers.modes</a>
  &#8226;   <a href="#cryptography.hazmat.primitives.hashes">cryptography.hazmat.primitives.hashes</a>
  &#8226;   <a href="#cryptography.hazmat.primitives.hmac">cryptography.hazmat.primitives.hmac</a>
+ &#8226;   <a href="#cryptography.hazmat.primitives.kdf">cryptography.hazmat.primitives.kdf</a>
+ &#8226;   <a href="#cryptography.hazmat.primitives.kdf.hkdf">cryptography.hazmat.primitives.kdf.hkdf</a>
  &#8226;   <a href="#cryptography.hazmat.primitives.padding">cryptography.hazmat.primitives.padding</a>
  &#8226;   <a href="#cryptography.hazmat.primitives.serialization">cryptography.hazmat.primitives.serialization</a>
  &#8226;   <a href="#cryptography.hazmat.primitives.serialization.ssh">cryptography.hazmat.primitives.serialization.ssh</a>
@@ -2912,6 +2917,7 @@ imported by:
  &#8226;   <a href="#cryptography.hazmat.primitives.ciphers.base">cryptography.hazmat.primitives.ciphers.base</a>
  &#8226;   <a href="#cryptography.hazmat.primitives.ciphers.modes">cryptography.hazmat.primitives.ciphers.modes</a>
  &#8226;   <a href="#cryptography.hazmat.primitives.hashes">cryptography.hazmat.primitives.hashes</a>
+ &#8226;   <a href="#cryptography.hazmat.primitives.kdf">cryptography.hazmat.primitives.kdf</a>
  &#8226;   <a href="#cryptography.hazmat.primitives.padding">cryptography.hazmat.primitives.padding</a>
  &#8226;   <a href="#dataclasses">dataclasses</a>
  &#8226;   <a href="#desktop_backend.py">desktop_backend.py</a>
@@ -4160,6 +4166,7 @@ imported by:
  &#8226;   <a href="#email.base64mime">email.base64mime</a>
  &#8226;   <a href="#email.encoders">email.encoders</a>
  &#8226;   <a href="#encodings.base64_codec">encodings.base64_codec</a>
+ &#8226;   <a href="#gst_tally.payload_encryption">gst_tally.payload_encryption</a>
  &#8226;   <a href="#gst_tally.services.gst_lookup.providers.generic_rest">gst_tally.services.gst_lookup.providers.generic_rest</a>
  &#8226;   <a href="#gst_tally.services.gst_lookup.vayana_auth">gst_tally.services.gst_lookup.vayana_auth</a>
  &#8226;   <a href="#gst_tally.services.providers.generic_rest">gst_tally.services.providers.generic_rest</a>
@@ -5010,6 +5017,7 @@ imported by:
 <span class="moduletype">SourceModule</span>  <div class="import">
 imports:
     <a href="#config">config</a>
+ &#8226;   <a href="#corsheaders.defaults">corsheaders.defaults</a>
  &#8226;   <a href="#datetime">datetime</a>
  &#8226;   <a href="#dotenv">dotenv</a>
  &#8226;   <a href="#os">os</a>
@@ -5408,7 +5416,8 @@ imports:
   </div>
   <div class="import">
 imported by:
-    <a href="#corsheaders.conf">corsheaders.conf</a>
+    <a href="#config.settings">config.settings</a>
+ &#8226;   <a href="#corsheaders.conf">corsheaders.conf</a>
  &#8226;   <a href="#desktop_backend.py">desktop_backend.py</a>
 
   </div>
@@ -5539,6 +5548,7 @@ imported by:
  &#8226;   <a href="#cryptography.hazmat.primitives.asymmetric.x448">cryptography.hazmat.primitives.asymmetric.x448</a>
  &#8226;   <a href="#cryptography.hazmat.primitives.ciphers.modes">cryptography.hazmat.primitives.ciphers.modes</a>
  &#8226;   <a href="#cryptography.hazmat.primitives.serialization.ssh">cryptography.hazmat.primitives.serialization.ssh</a>
+ &#8226;   <a href="#gst_tally.payload_encryption">gst_tally.payload_encryption</a>
  &#8226;   <a href="#jwt.algorithms">jwt.algorithms</a>
 
   </div>
@@ -5571,7 +5581,8 @@ imports:
   </div>
   <div class="import">
 imported by:
-    <a href="#nexus_auth.service">nexus_auth.service</a>
+    <a href="#gst_tally.payload_encryption">gst_tally.payload_encryption</a>
+ &#8226;   <a href="#nexus_auth.service">nexus_auth.service</a>
  &#8226;   <a href="#superadmin.services.sandbox_configuration">superadmin.services.sandbox_configuration</a>
 
   </div>
@@ -5735,9 +5746,11 @@ imported by:
  &#8226;   <a href="#cryptography.hazmat.primitives.asymmetric.utils">cryptography.hazmat.primitives.asymmetric.utils</a>
  &#8226;   <a href="#cryptography.hazmat.primitives.asymmetric.x25519">cryptography.hazmat.primitives.asymmetric.x25519</a>
  &#8226;   <a href="#cryptography.hazmat.primitives.asymmetric.x448">cryptography.hazmat.primitives.asymmetric.x448</a>
+ &#8226;   <a href="#cryptography.hazmat.primitives.ciphers.aead">cryptography.hazmat.primitives.ciphers.aead</a>
  &#8226;   <a href="#cryptography.hazmat.primitives.ciphers.base">cryptography.hazmat.primitives.ciphers.base</a>
  &#8226;   <a href="#cryptography.hazmat.primitives.hashes">cryptography.hazmat.primitives.hashes</a>
  &#8226;   <a href="#cryptography.hazmat.primitives.hmac">cryptography.hazmat.primitives.hmac</a>
+ &#8226;   <a href="#cryptography.hazmat.primitives.kdf.hkdf">cryptography.hazmat.primitives.kdf.hkdf</a>
  &#8226;   <a href="#cryptography.hazmat.primitives.padding">cryptography.hazmat.primitives.padding</a>
  &#8226;   <a href="#cryptography.hazmat.primitives.serialization.base">cryptography.hazmat.primitives.serialization.base</a>
 
@@ -5899,9 +5912,11 @@ imported by:
  &#8226;   <a href="#cryptography.hazmat.primitives.ciphers">cryptography.hazmat.primitives.ciphers</a>
  &#8226;   <a href="#cryptography.hazmat.primitives.hashes">cryptography.hazmat.primitives.hashes</a>
  &#8226;   <a href="#cryptography.hazmat.primitives.hmac">cryptography.hazmat.primitives.hmac</a>
+ &#8226;   <a href="#cryptography.hazmat.primitives.kdf">cryptography.hazmat.primitives.kdf</a>
  &#8226;   <a href="#cryptography.hazmat.primitives.padding">cryptography.hazmat.primitives.padding</a>
  &#8226;   <a href="#cryptography.hazmat.primitives.serialization">cryptography.hazmat.primitives.serialization</a>
  &#8226;   <a href="#cryptography.hazmat.primitives.serialization.ssh">cryptography.hazmat.primitives.serialization.ssh</a>
+ &#8226;   <a href="#gst_tally.payload_encryption">gst_tally.payload_encryption</a>
  &#8226;   <a href="#gst_tally.services.gst_lookup.vayana_auth">gst_tally.services.gst_lookup.vayana_auth</a>
  &#8226;   <a href="#jwt.algorithms">jwt.algorithms</a>
 
@@ -6013,6 +6028,7 @@ imported by:
  &#8226;   <a href="#cryptography.hazmat.primitives.asymmetric.x25519">cryptography.hazmat.primitives.asymmetric.x25519</a>
  &#8226;   <a href="#cryptography.hazmat.primitives.asymmetric.x448">cryptography.hazmat.primitives.asymmetric.x448</a>
  &#8226;   <a href="#cryptography.hazmat.primitives.serialization.ssh">cryptography.hazmat.primitives.serialization.ssh</a>
+ &#8226;   <a href="#gst_tally.payload_encryption">gst_tally.payload_encryption</a>
  &#8226;   <a href="#gst_tally.services.gst_lookup.vayana_auth">gst_tally.services.gst_lookup.vayana_auth</a>
  &#8226;   <a href="#jwt.algorithms">jwt.algorithms</a>
 
@@ -6096,6 +6112,7 @@ imported by:
  &#8226;   <a href="#cryptography.hazmat.primitives.asymmetric">cryptography.hazmat.primitives.asymmetric</a>
  &#8226;   <a href="#cryptography.hazmat.primitives.asymmetric.types">cryptography.hazmat.primitives.asymmetric.types</a>
  &#8226;   <a href="#cryptography.hazmat.primitives.serialization.ssh">cryptography.hazmat.primitives.serialization.ssh</a>
+ &#8226;   <a href="#gst_tally.payload_encryption">gst_tally.payload_encryption</a>
  &#8226;   <a href="#jwt.algorithms">jwt.algorithms</a>
  &#8226;   <a href="#jwt.utils">jwt.utils</a>
 
@@ -6332,10 +6349,29 @@ imports:
 imported by:
     <a href="#cryptography.fernet">cryptography.fernet</a>
  &#8226;   <a href="#cryptography.hazmat.backends.openssl.backend">cryptography.hazmat.backends.openssl.backend</a>
+ &#8226;   <a href="#cryptography.hazmat.primitives.ciphers.aead">cryptography.hazmat.primitives.ciphers.aead</a>
  &#8226;   <a href="#cryptography.hazmat.primitives.ciphers.algorithms">cryptography.hazmat.primitives.ciphers.algorithms</a>
  &#8226;   <a href="#cryptography.hazmat.primitives.ciphers.base">cryptography.hazmat.primitives.ciphers.base</a>
  &#8226;   <a href="#cryptography.hazmat.primitives.ciphers.modes">cryptography.hazmat.primitives.ciphers.modes</a>
  &#8226;   <a href="#cryptography.hazmat.primitives.serialization.ssh">cryptography.hazmat.primitives.serialization.ssh</a>
+
+  </div>
+
+</div>
+
+<div class="node">
+  <a name="cryptography.hazmat.primitives.ciphers.aead"></a>
+  <a target="code" href="///E:/gstr/desktop/.buildvenv/Lib/site-packages/cryptography/hazmat/primitives/ciphers/aead.py" type="text/plain"><tt>cryptography.hazmat.primitives.ciphers.aead</tt></a>
+<span class="moduletype">SourceModule</span>  <div class="import">
+imports:
+    <a href="#__future__">__future__</a>
+ &#8226;   <a href="#cryptography.hazmat.bindings._rust">cryptography.hazmat.bindings._rust</a>
+ &#8226;   <a href="#cryptography.hazmat.primitives.ciphers">cryptography.hazmat.primitives.ciphers</a>
+
+  </div>
+  <div class="import">
+imported by:
+    <a href="#gst_tally.payload_encryption">gst_tally.payload_encryption</a>
 
   </div>
 
@@ -6442,6 +6478,7 @@ imported by:
  &#8226;   <a href="#cryptography.hazmat.primitives.asymmetric.utils">cryptography.hazmat.primitives.asymmetric.utils</a>
  &#8226;   <a href="#cryptography.hazmat.primitives.hmac">cryptography.hazmat.primitives.hmac</a>
  &#8226;   <a href="#cryptography.hazmat.primitives.serialization.ssh">cryptography.hazmat.primitives.serialization.ssh</a>
+ &#8226;   <a href="#gst_tally.payload_encryption">gst_tally.payload_encryption</a>
  &#8226;   <a href="#gst_tally.services.gst_lookup.vayana_auth">gst_tally.services.gst_lookup.vayana_auth</a>
  &#8226;   <a href="#jwt.algorithms">jwt.algorithms</a>
 
@@ -6463,6 +6500,42 @@ imports:
   <div class="import">
 imported by:
     <a href="#cryptography.fernet">cryptography.fernet</a>
+
+  </div>
+
+</div>
+
+<div class="node">
+  <a name="cryptography.hazmat.primitives.kdf"></a>
+  <a target="code" href="///E:/gstr/desktop/.buildvenv/Lib/site-packages/cryptography/hazmat/primitives/kdf/__init__.py" type="text/plain"><tt>cryptography.hazmat.primitives.kdf</tt></a>
+<span class="moduletype">Package</span>  <div class="import">
+imports:
+    <a href="#__future__">__future__</a>
+ &#8226;   <a href="#abc">abc</a>
+ &#8226;   <a href="#cryptography.hazmat.primitives">cryptography.hazmat.primitives</a>
+
+  </div>
+  <div class="import">
+imported by:
+    <a href="#cryptography.hazmat.primitives.kdf.hkdf">cryptography.hazmat.primitives.kdf.hkdf</a>
+
+  </div>
+
+</div>
+
+<div class="node">
+  <a name="cryptography.hazmat.primitives.kdf.hkdf"></a>
+  <a target="code" href="///E:/gstr/desktop/.buildvenv/Lib/site-packages/cryptography/hazmat/primitives/kdf/hkdf.py" type="text/plain"><tt>cryptography.hazmat.primitives.kdf.hkdf</tt></a>
+<span class="moduletype">SourceModule</span>  <div class="import">
+imports:
+    <a href="#__future__">__future__</a>
+ &#8226;   <a href="#cryptography.hazmat.bindings._rust">cryptography.hazmat.bindings._rust</a>
+ &#8226;   <a href="#cryptography.hazmat.primitives.kdf">cryptography.hazmat.primitives.kdf</a>
+
+  </div>
+  <div class="import">
+imported by:
+    <a href="#gst_tally.payload_encryption">gst_tally.payload_encryption</a>
 
   </div>
 
@@ -6506,6 +6579,7 @@ imports:
 imported by:
     <a href="#cryptography.hazmat.primitives.serialization.base">cryptography.hazmat.primitives.serialization.base</a>
  &#8226;   <a href="#cryptography.hazmat.primitives.serialization.ssh">cryptography.hazmat.primitives.serialization.ssh</a>
+ &#8226;   <a href="#gst_tally.payload_encryption">gst_tally.payload_encryption</a>
  &#8226;   <a href="#gst_tally.services.gst_lookup.vayana_auth">gst_tally.services.gst_lookup.vayana_auth</a>
  &#8226;   <a href="#jwt.algorithms">jwt.algorithms</a>
 
@@ -8880,6 +8954,7 @@ imported by:
  &#8226;   <a href="#gst_tally.migrations.0043_localtallyagent_identity_and_more">gst_tally.migrations.0043_localtallyagent_identity_and_more</a>
  &#8226;   <a href="#gst_tally.migrations.0045_device_transfer_outbox">gst_tally.migrations.0045_device_transfer_outbox</a>
  &#8226;   <a href="#gst_tally.models">gst_tally.models</a>
+ &#8226;   <a href="#gst_tally.payload_encryption">gst_tally.payload_encryption</a>
  &#8226;   <a href="#gst_tally.services.device_transfer">gst_tally.services.device_transfer</a>
  &#8226;   <a href="#gst_tally.services.gst_lookup.providers.gstinapi">gst_tally.services.gst_lookup.providers.gstinapi</a>
  &#8226;   <a href="#gst_tally.services.gst_lookup.providers.gstzen">gst_tally.services.gst_lookup.providers.gstzen</a>
@@ -28312,6 +28387,7 @@ imported by:
  &#8226;   <a href="#django.views.i18n">django.views.i18n</a>
  &#8226;   <a href="#django.views.static">django.views.static</a>
  &#8226;   <a href="#gst_tally.connector_context">gst_tally.connector_context</a>
+ &#8226;   <a href="#gst_tally.payload_encryption">gst_tally.payload_encryption</a>
  &#8226;   <a href="#gst_tally.views">gst_tally.views</a>
  &#8226;   <a href="#rest_framework.exceptions">rest_framework.exceptions</a>
  &#8226;   <a href="#rest_framework.generics">rest_framework.generics</a>
@@ -36701,9 +36777,11 @@ imported by:
  &#8226;   <a href="#gst_tally.auth_views">gst_tally.auth_views</a>
  &#8226;   <a href="#gst_tally.connector">gst_tally.connector</a>
  &#8226;   <a href="#gst_tally.connector_context">gst_tally.connector_context</a>
+ &#8226;   <a href="#gst_tally.health_views">gst_tally.health_views</a>
  &#8226;   <a href="#gst_tally.management">gst_tally.management</a>
  &#8226;   <a href="#gst_tally.migrations">gst_tally.migrations</a>
  &#8226;   <a href="#gst_tally.models">gst_tally.models</a>
+ &#8226;   <a href="#gst_tally.payload_encryption">gst_tally.payload_encryption</a>
  &#8226;   <a href="#gst_tally.renderers">gst_tally.renderers</a>
  &#8226;   <a href="#gst_tally.serializers">gst_tally.serializers</a>
  &#8226;   <a href="#gst_tally.services">gst_tally.services</a>
@@ -36916,6 +36994,22 @@ imported by:
  &#8226;   <a href="#gst_tally.tally.license_reader">gst_tally.tally.license_reader</a>
  &#8226;   <a href="#gst_tally.tally.master_job">gst_tally.tally.master_job</a>
  &#8226;   <a href="#gst_tally.tally.odbc">gst_tally.tally.odbc</a>
+
+  </div>
+
+</div>
+
+<div class="node">
+  <a name="gst_tally.health_views"></a>
+  <a target="code" href="///E:/gstr/desktop/build/backend-src/gst_tally/health_views.py" type="text/plain"><tt>gst_tally.health_views</tt></a>
+<span class="moduletype">SourceModule</span>  <div class="import">
+imports:
+    <a href="#gst_tally">gst_tally</a>
+
+  </div>
+  <div class="import">
+imported by:
+    <a href="#desktop_backend.py">desktop_backend.py</a>
 
   </div>
 
@@ -38273,6 +38367,38 @@ imported by:
 </div>
 
 <div class="node">
+  <a name="gst_tally.payload_encryption"></a>
+  <a target="code" href="///E:/gstr/desktop/build/backend-src/gst_tally/payload_encryption.py" type="text/plain"><tt>gst_tally.payload_encryption</tt></a>
+<span class="moduletype">SourceModule</span>  <div class="import">
+imports:
+    <a href="#base64">base64</a>
+ &#8226;   <a href="#cryptography.exceptions">cryptography.exceptions</a>
+ &#8226;   <a href="#cryptography.fernet">cryptography.fernet</a>
+ &#8226;   <a href="#cryptography.hazmat.primitives">cryptography.hazmat.primitives</a>
+ &#8226;   <a href="#cryptography.hazmat.primitives.asymmetric">cryptography.hazmat.primitives.asymmetric</a>
+ &#8226;   <a href="#cryptography.hazmat.primitives.asymmetric.ec">cryptography.hazmat.primitives.asymmetric.ec</a>
+ &#8226;   <a href="#cryptography.hazmat.primitives.ciphers.aead">cryptography.hazmat.primitives.ciphers.aead</a>
+ &#8226;   <a href="#cryptography.hazmat.primitives.hashes">cryptography.hazmat.primitives.hashes</a>
+ &#8226;   <a href="#cryptography.hazmat.primitives.kdf.hkdf">cryptography.hazmat.primitives.kdf.hkdf</a>
+ &#8226;   <a href="#cryptography.hazmat.primitives.serialization">cryptography.hazmat.primitives.serialization</a>
+ &#8226;   <a href="#django.conf">django.conf</a>
+ &#8226;   <a href="#django.http">django.http</a>
+ &#8226;   <a href="#gst_tally">gst_tally</a>
+ &#8226;   <a href="#hashlib">hashlib</a>
+ &#8226;   <a href="#io">io</a>
+ &#8226;   <a href="#json">json</a>
+ &#8226;   <a href="#os">os</a>
+
+  </div>
+  <div class="import">
+imported by:
+    <a href="#desktop_backend.py">desktop_backend.py</a>
+
+  </div>
+
+</div>
+
+<div class="node">
   <a name="gst_tally.renderers"></a>
   <a target="code" href="///E:/gstr/desktop/build/backend-src/gst_tally/renderers.py" type="text/plain"><tt>gst_tally.renderers</tt></a>
 <span class="moduletype">SourceModule</span>  <div class="import">
@@ -39444,6 +39570,7 @@ imports:
  &#8226;   <a href="#gst_tally.tally">gst_tally.tally</a>
  &#8226;   <a href="#gst_tally.tally.json_response_parser">gst_tally.tally.json_response_parser</a>
  &#8226;   <a href="#gst_tally.tally.response_parser">gst_tally.tally.response_parser</a>
+ &#8226;   <a href="#gst_tally.tally.validators">gst_tally.tally.validators</a>
  &#8226;   <a href="#http.client">http.client</a>
  &#8226;   <a href="#json">json</a>
  &#8226;   <a href="#socket">socket</a>
@@ -40063,6 +40190,8 @@ imports:
  &#8226;   <a href="#gst_tally.tally">gst_tally.tally</a>
  &#8226;   <a href="#gst_tally.tally.round_off">gst_tally.tally.round_off</a>
  &#8226;   <a href="#re">re</a>
+ &#8226;   <a href="#xml.etree">xml.etree</a>
+ &#8226;   <a href="#xml.etree.ElementTree">xml.etree.ElementTree</a>
 
   </div>
   <div class="import">
@@ -40074,6 +40203,7 @@ imported by:
  &#8226;   <a href="#gst_tally.services.gst_lookup.providers.sandbox">gst_tally.services.gst_lookup.providers.sandbox</a>
  &#8226;   <a href="#gst_tally.services.gst_lookup.service">gst_tally.services.gst_lookup.service</a>
  &#8226;   <a href="#gst_tally.services.party_lookup">gst_tally.services.party_lookup</a>
+ &#8226;   <a href="#gst_tally.tally.client">gst_tally.tally.client</a>
  &#8226;   <a href="#gst_tally.tally.json_voucher_builder">gst_tally.tally.json_voucher_builder</a>
  &#8226;   <a href="#gst_tally.tally.mappings">gst_tally.tally.mappings</a>
  &#8226;   <a href="#gst_tally.tally.odbc">gst_tally.tally.odbc</a>
@@ -40081,6 +40211,7 @@ imported by:
  &#8226;   <a href="#gst_tally.tally.round_off">gst_tally.tally.round_off</a>
  &#8226;   <a href="#gst_tally.tally.service">gst_tally.tally.service</a>
  &#8226;   <a href="#gst_tally.tally.voucher_builder">gst_tally.tally.voucher_builder</a>
+ &#8226;   <a href="#gst_tally.tally.voucher_verification">gst_tally.tally.voucher_verification</a>
 
   </div>
 
@@ -40138,6 +40269,7 @@ imports:
  &#8226;   <a href="#gst_tally.tally.client">gst_tally.tally.client</a>
  &#8226;   <a href="#gst_tally.tally.read_parsers">gst_tally.tally.read_parsers</a>
  &#8226;   <a href="#gst_tally.tally.read_requests">gst_tally.tally.read_requests</a>
+ &#8226;   <a href="#gst_tally.tally.validators">gst_tally.tally.validators</a>
  &#8226;   <a href="#logging">logging</a>
  &#8226;   <a href="#re">re</a>
  &#8226;   <a href="#time">time</a>
@@ -40370,6 +40502,7 @@ imported by:
  &#8226;   <a href="#django.utils.crypto">django.utils.crypto</a>
  &#8226;   <a href="#gst_tally.auth_service">gst_tally.auth_service</a>
  &#8226;   <a href="#gst_tally.connector">gst_tally.connector</a>
+ &#8226;   <a href="#gst_tally.payload_encryption">gst_tally.payload_encryption</a>
  &#8226;   <a href="#gst_tally.services.gst_lookup.providers.sandbox">gst_tally.services.gst_lookup.providers.sandbox</a>
  &#8226;   <a href="#gst_tally.services.import_identity">gst_tally.services.import_identity</a>
  &#8226;   <a href="#gst_tally.services.import_summary">gst_tally.services.import_summary</a>
@@ -41369,6 +41502,7 @@ imported by:
  &#8226;   <a href="#encodings.uu_codec">encodings.uu_codec</a>
  &#8226;   <a href="#et_xmlfile.incremental_tree">et_xmlfile.incremental_tree</a>
  &#8226;   <a href="#getpass">getpass</a>
+ &#8226;   <a href="#gst_tally.payload_encryption">gst_tally.payload_encryption</a>
  &#8226;   <a href="#gst_tally.services.canonical_invoice">gst_tally.services.canonical_invoice</a>
  &#8226;   <a href="#gzip">gzip</a>
  &#8226;   <a href="#http.client">http.client</a>
@@ -41641,6 +41775,7 @@ imported by:
  &#8226;   <a href="#django.utils.html">django.utils.html</a>
  &#8226;   <a href="#django.views.i18n">django.views.i18n</a>
  &#8226;   <a href="#gst_tally.management.commands.sandbox_debug">gst_tally.management.commands.sandbox_debug</a>
+ &#8226;   <a href="#gst_tally.payload_encryption">gst_tally.payload_encryption</a>
  &#8226;   <a href="#gst_tally.services.gst_lookup.providers.generic_rest">gst_tally.services.gst_lookup.providers.generic_rest</a>
  &#8226;   <a href="#gst_tally.services.gst_lookup.providers.gstinapi">gst_tally.services.gst_lookup.providers.gstinapi</a>
  &#8226;   <a href="#gst_tally.services.gst_lookup.providers.jamku">gst_tally.services.gst_lookup.providers.jamku</a>
@@ -49449,6 +49584,7 @@ imported by:
  &#8226;   <a href="#getpass">getpass</a>
  &#8226;   <a href="#gettext">gettext</a>
  &#8226;   <a href="#glob">glob</a>
+ &#8226;   <a href="#gst_tally.payload_encryption">gst_tally.payload_encryption</a>
  &#8226;   <a href="#gst_tally.services.system_info">gst_tally.services.system_info</a>
  &#8226;   <a href="#gzip">gzip</a>
  &#8226;   <a href="#http.cookiejar">http.cookiejar</a>
@@ -59099,6 +59235,7 @@ imported by:
  &#8226;   <a href="#gst_tally.tally.read_parsers">gst_tally.tally.read_parsers</a>
  &#8226;   <a href="#gst_tally.tally.read_requests">gst_tally.tally.read_requests</a>
  &#8226;   <a href="#gst_tally.tally.response_parser">gst_tally.tally.response_parser</a>
+ &#8226;   <a href="#gst_tally.tally.validators">gst_tally.tally.validators</a>
  &#8226;   <a href="#gst_tally.tally.voucher_builder">gst_tally.tally.voucher_builder</a>
  &#8226;   <a href="#xml.etree">xml.etree</a>
  &#8226;   <a href="#xml.etree.ElementInclude">xml.etree.ElementInclude</a>
@@ -59185,6 +59322,7 @@ imported by:
  &#8226;   <a href="#gst_tally.tally.read_requests">gst_tally.tally.read_requests</a>
  &#8226;   <a href="#gst_tally.tally.response_parser">gst_tally.tally.response_parser</a>
  &#8226;   <a href="#gst_tally.tally.service">gst_tally.tally.service</a>
+ &#8226;   <a href="#gst_tally.tally.validators">gst_tally.tally.validators</a>
  &#8226;   <a href="#gst_tally.tally.voucher_builder">gst_tally.tally.voucher_builder</a>
  &#8226;   <a href="#openpyxl.xml.functions">openpyxl.xml.functions</a>
  &#8226;   <a href="#xml.etree">xml.etree</a>
