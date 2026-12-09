@@ -313,13 +313,15 @@ def _load_source_workbook(file_obj):
     raw = file_obj.read()
     legacy = xlrd.open_workbook(file_contents=raw)
     workbook = Workbook()
-    workbook.remove(workbook.active)
+    default_sheet = workbook.active
+    if default_sheet is not None:
+        workbook.remove(default_sheet)
     for legacy_sheet in legacy.sheets():
         sheet = workbook.create_sheet(legacy_sheet.name)
         for row_index in range(legacy_sheet.nrows):
             values = []
             for cell in legacy_sheet.row(row_index):
-                value = xlrd.xldate_as_datetime(cell.value, legacy.datemode) if cell.ctype == xlrd.XL_CELL_DATE else cell.value
+                value = xlrd.xldate_as_datetime(float(cell.value), legacy.datemode) if cell.ctype == xlrd.XL_CELL_DATE else cell.value
                 values.append(value)
             sheet.append(values)
     return workbook
@@ -370,7 +372,7 @@ def _detect_csv_matrix(text):
         detected = csv.Sniffer().sniff(sample, delimiters="".join(_CSV_DELIMITERS)).delimiter
     except csv.Error:
         counts = {delimiter: sample.count(delimiter) for delimiter in _CSV_DELIMITERS}
-        detected = max(counts, key=counts.get) if any(counts.values()) else ","
+        detected = max(counts, key=lambda delimiter: counts[delimiter]) if any(counts.values()) else ","
     candidates = [detected, *[item for item in _CSV_DELIMITERS if item != detected]]
     rows = None
     for delimiter in candidates:
@@ -437,14 +439,21 @@ def load_json_upload_cached(file_obj):
     return payload if isinstance(payload, dict) else {}
 
 
+def _portal_layers(payload: dict) -> tuple[dict, dict]:
+    """The official GSTR-2B export wraps everything as {"data": {"gstin", "rtnprd", "docdata": {"b2b": [...], "cdnr": [...]}}, "chksum"};
+    GSTR-1/2A style files keep {"gstin", "fp", "b2b": [...]} at the top level. Returns (inner, docdata) for whichever layout is present."""
+    data = payload.get("data")
+    inner: dict = data if isinstance(data, dict) else payload
+    nested = inner.get("docdata")
+    docdata: dict = nested if isinstance(nested, dict) else {}
+    return inner, docdata
+
+
 def read_json(file_obj):
     payload = load_json_upload(file_obj)
     if not isinstance(payload, dict):
         raise ValueError("Unsupported JSON structure")
-    # The official GSTR-2B export wraps everything as {"data": {"gstin", "rtnprd", "docdata": {"b2b": [...], "cdnr": [...]}}, "chksum"};
-    # GSTR-1/2A style files keep {"gstin", "fp", "b2b": [...]} at the top level. Read whichever layout is present.
-    inner = payload.get("data") if isinstance(payload.get("data"), dict) else payload
-    docdata = inner.get("docdata") if isinstance(inner.get("docdata"), dict) else {}
+    inner, docdata = _portal_layers(payload)
     seller = payload.get("SellerDtls", {}) or inner.get("SellerDtls", {}) or {}
     company_candidates = [inner.get("gstin"), payload.get("gstin"), payload.get("supplier_gstin"), payload.get("seller_gstin"), seller.get("Gstin")]
     filing_period = str(payload.get("fp") or inner.get("fp") or inner.get("rtnprd") or "")
@@ -545,8 +554,7 @@ def parse_json(file_obj, return_type):
     # Portal sections this importer does not turn into vouchers (credit/debit notes, amendments, ISD, imports...). They used to vanish
     # silently; the counts are kept so the upload can say exactly what was not loaded.
     payload = load_json_upload_cached(file_obj)
-    inner = payload.get("data") if isinstance(payload.get("data"), dict) else payload
-    docdata = inner.get("docdata") if isinstance(inner.get("docdata"), dict) else {}
+    inner, docdata = _portal_layers(payload)
     unsupported = {}
     for key in UNSUPPORTED_SECTIONS:
         block = payload.get(key) or inner.get(key) or docdata.get(key)
