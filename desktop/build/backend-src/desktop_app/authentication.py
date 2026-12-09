@@ -26,7 +26,7 @@ class DesktopAuthentication(NexusAwareJWTAuthentication):
         # Not more often than every 20 s per session, and never straight after a failed connection attempt.
         due = time.monotonic() - _tried.get(link.pk, float("-inf")) > 20
         just_failed = gateway.STATE["online"] is False and time.time() - gateway.STATE["checked_at"] < 5
-        if not allowed and reason not in ("session_revoked", "license_inactive") and due and not just_failed:
+        if not allowed and reason not in ("session_revoked", "device_replaced", "license_inactive") and due and not just_failed:
             _tried[link.pk] = time.monotonic()
             entitlement.online_check(link)
             link.refresh_from_db()

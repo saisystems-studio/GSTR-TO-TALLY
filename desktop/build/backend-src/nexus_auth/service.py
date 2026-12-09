@@ -88,7 +88,8 @@ def record_device_replacement(account, device):
         queue_nexus_transfer_event(serial, user, old_ids, device.get("device_name", ""), device.get("client_device_id", ""))
 
 
-REVALIDATE_SECONDS = 60       # max age of a Nexus answer relied on for a security-sensitive operation
+LIVE_NEXUS_SECONDS = 10      # the browser's 1-second session check asks Nexus at most this often; local revocations are seen at once
+REVALIDATE_SECONDS = 60      # max age of a Nexus answer relied on for a security-sensitive operation
 OFFLINE_GRACE_SECONDS = 900   # if Nexus is unreachable, a recent positive answer is trusted this long (never the 7-day lease)
 
 

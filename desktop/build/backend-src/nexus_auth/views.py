@@ -427,8 +427,16 @@ class SessionView(APIView):
         if not link:
             return bad("Not a Nexus session.", "nexus_required", 401)
         from nexus_universal import session as _uni
+        # ?live=1 is the browser's 1-second check. A session ended on this server ("Continue here" on another device) is seen at once
+        # from the database; Nexus itself is asked at most every LIVE_NEXUS_SECONDS so the fast poll never floods it.
+        live = request.query_params.get("live") == "1"
         if _uni.is_universal_link(link):
-            return _uni.session_response(link)
+            return _uni.session_response(link, max_age=service.LIVE_NEXUS_SECONDS if live else 0)
+        if live:
+            if service.revalidate(link, max_age=service.LIVE_NEXUS_SECONDS):
+                return Response({"valid": True, "license": link.license})
+            link.refresh_from_db()
+            return _uni.ended_response(link)
         try:
             nexus = call("GET", "session/", token=token)
         except NexusError as exc:

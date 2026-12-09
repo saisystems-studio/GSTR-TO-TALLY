@@ -112,7 +112,13 @@ function CustomerApp() {
 
   useEffect(() => {
     if (authState.status !== 'authenticated' || !authState.user?.tally_serial) return undefined
-    return startNexusSession(authenticatedFetch, () => { setLoginNotice('This session has ended. Please sign in again.'); setAuthState({ status: 'anonymous', user: null }) })
+    return startNexusSession(authenticatedFetch, code => {
+      clearSession()
+      setLoginNotice(code === 'device_replaced'
+        ? 'You were signed out because your account was opened on another device.'
+        : 'This session has ended. Please sign in again.')
+      setAuthState({ status: 'anonymous', user: null })
+    })
   }, [authState.status, authState.user?.tally_serial])
 
   const login = user => {
