@@ -15,3 +15,5 @@ urlpatterns = [path("admin/", admin.site.urls), path("api/auth/", include("gst_t
                path("api/gst/sandbox/request-otp/", SandboxRequestOTPView.as_view()),
                path("api/gst/sandbox/verify-otp/", SandboxVerifyOTPView.as_view()),
                path("api/gst-tally/", include("gst_tally.urls"))]
+
+

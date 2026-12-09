@@ -345,7 +345,7 @@ export default function Login({ onLogin, notice }) {
     setBusy(true)
     try {
       let session
-      if (nexusOn) {
+      if (nexusOn) { 
         try { session = await nexus.nexusLogin(login.identifier.trim(), login.password) } catch (error) {
           if (error.code !== 'device_conflict') throw error
           // OK revokes the previous device through Nexus; Cancel leaves it active.
