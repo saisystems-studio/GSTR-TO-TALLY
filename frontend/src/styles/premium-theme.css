@@ -23,3 +23,8 @@
 :root:root { --color-accent: #3b82f6; --color-accent-dark: #0f47a8; --color-accent-tint: #e8f2ff; }
 :root .app-workspace { --ws-mustard: #3b82f6; --ws-mustard-dark: #0f47a8; --ws-mustard-tint: #e8f2ff; }
 @media (max-width: 400px) { :root .app-workspace .check-icon { width: 15px; height: 15px; top: 3px; right: 3px; font-size: 9px; } }
+
+/* Edge / WebView2 (the Desktop window) adds its own password "eye" and clear (x) buttons. The app has its own show/hide
+   button on every password field, so the built-in ones are hidden to avoid two eye icons. */
+input::-ms-reveal,
+input::-ms-clear { display: none; }
