@@ -1,3 +1,62 @@
 ﻿== Preparing version information
 1.0.10
 == Staging the backend sources
+Backend staged: 247 files.
+== Packaging backend
+powershell : 199 INFO: PyInstaller: 6.22.3, contrib hooks: 2026.10
+At line:1 char:302
++ ... tch {} } }; powershell -ExecutionPolicy Bypass -File E:\gstr\desktop\ ...
++                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (199 INFO: PyIns... hooks: 2026.10:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+199 INFO: Python: 3.13.13
+232 INFO: Platform: Windows-11-10.0.26300-SP0
+232 INFO: Python environment: E:\gstr\desktop\.buildvenv
+16773 WARNING: No django root directory could be found!
+35200 WARNING: Hidden import "django.db.backends.__pycache__.base" not found!
+35846 WARNING: Hidden import "django.db.backends.oracle.compiler" not found!
+== Preparing version information
+1.0.10
+== Packaging connector
+198 INFO: PyInstaller: 6.22.3, contrib hooks: 2026.10
+199 INFO: Python: 3.13.13
+231 INFO: Platform: Windows-11-10.0.26300-SP0
+231 INFO: Python environment: E:\gstr\desktop\.buildvenv
+== Building the user interface
+(!) Your Vite config uses features that are unsupported by `configLoader: 'native'`, which is planned to become the 
+default in a future major version of Vite:
+  - `__dirname` (vite.config.js:9:28). Use `import.meta.dirname` instead
+Set `VITE_CONFIG_NATIVE_IGNORE_WARNING=true` to suppress this warning.
+vite v8.3.0 building client environment for desktoplocal...
+transforming...
+✓ 103 modules transformed.
+rendering chunks...
+computing gzip size...
+../desktop/stage/ui/index.html                               0.80 kB │ gzip:   0.48 kB
+../desktop/stage/ui/assets/tally-engine-cube-BeC97uJg.png   43.92 kB
+../desktop/stage/ui/assets/index-Dpd8ym0w.css              262.96 kB │ gzip:  46.86 kB
+../desktop/stage/ui/assets/index-Bn4Mek8s.js               505.55 kB │ gzip: 146.06 kB
+
+✓ built in 557ms
+[plugin builtin:vite-reporter] 
+(!) Some chunks are larger than 500 kB after minification. Consider:
+- Using dynamic import() to code-split the application
+- Use build.rolldownOptions.output.codeSplitting to improve chunking: 
+https://rolldown.rs/reference/OutputOptions.codeSplitting
+- Adjust chunk size limit for this warning via build.chunkSizeWarningLimit.
+== Preparing the offline user interface
+Desktop UI ready: 1.0.10 build 93a10892c3bc.
+== Preparing version information
+1.0.10
+== Packaging desktop
+152 INFO: PyInstaller: 6.22.3, contrib hooks: 2026.10
+152 INFO: Python: 3.13.13
+181 INFO: Platform: Windows-11-10.0.26300-SP0
+181 INFO: Python environment: E:\gstr\desktop\.buildvenv
+14023 WARNING: Hidden import "pycparser.lextab" not found!
+14023 WARNING: Hidden import "pycparser.yacctab" not found!
+== Building the installer
+
+
+PreprocessingInstaller: E:\gstr\desktop\release\GSTR2Tally_Setup.exe (331.6 MB)
