@@ -479,7 +479,50 @@ def read_json(file_obj):
 # Per-format entry points -- each finalizes raw rows into the canonical
 # schema, extracts party/company metadata, and computes diagnostics.
 # ==================================================================
+_RATE_PLACEHOLDERS = {"-", "--", "na", "n/a"}
+
+
+def _drop_invoice_total_rows(raw_rows, return_type):
+    """The GST portal's GSTR-2A CSV/Excel "MyReport" export writes every
+    invoice as its per-rate detail row(s) followed by one invoice-total row
+    whose Rate cell is "-". Importing both doubles the taxable value and tax
+    in Tally. A row is dropped only when its Rate is that placeholder, the
+    same invoice (party GSTIN + number + date) also has rows with a real
+    rate, and those rows' taxable values add up to the total row's."""
+    aliases = RETURN_TYPE_ALIASES[return_type]
+    party_field, _ = PARTY_FIELDS[return_type]
+    info = []
+    groups = {}
+    for index, (_, source) in enumerate(raw_rows):
+        rate_raw = first_value(source, aliases["tax_rate"])
+        placeholder = rate_raw is not None and str(rate_raw).strip().lower() in _RATE_PLACEHOLDERS
+        key = (str(first_value(source, aliases[party_field]) or "").strip().upper(),
+               str(first_value(source, aliases["invoice_no"]) or "").strip(),
+               parse_date(first_value(source, aliases["invoice_date"])))
+        taxable = parse_decimal(first_value(source, aliases["taxable_value"])) or Decimal("0")
+        info.append((key, placeholder, taxable))
+        if key[1]:
+            groups.setdefault(key, []).append(index)
+    drop = set()
+    for indexes in groups.values():
+        totals = [i for i in indexes if info[i][1]]
+        details = [i for i in indexes if not info[i][1]]
+        if not totals or not details:
+            continue
+        detail_sum = sum((info[i][2] for i in details), Decimal("0"))
+        for i in totals:
+            if abs(info[i][2] - detail_sum) <= Decimal("1.00"):
+                drop.add(i)
+    if not drop:
+        return raw_rows, 0
+    return [row for index, row in enumerate(raw_rows) if index not in drop], len(drop)
+
+
 def _finalize_tabular(raw_rows, return_type, source_type, header_diag, source_format):
+    raw_rows, total_rows_skipped = _drop_invoice_total_rows(raw_rows, return_type)
+    if total_rows_skipped:
+        header_diag = {**header_diag, "invoice_total_rows_skipped": total_rows_skipped}
+        logger.info("Skipped %s portal invoice-total rows (Rate '-') duplicating per-rate detail rows", total_rows_skipped)
     rows, parties, company_candidates, company_source = [], {}, [], {}
     party_gstin_field, _ = PARTY_FIELDS[return_type]
     # The return-owner's own GSTIN, when the sheet has one (see
