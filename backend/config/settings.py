@@ -66,7 +66,8 @@ CACHES = {"default": {
     "BACKEND": "django.core.cache.backends.filebased.FileBasedCache",
     "LOCATION": env("DJANGO_CACHE_LOCATION", str(BASE_DIR / ".cache")),
     "TIMEOUT": 21600,
-    "OPTIONS": {"MAX_ENTRIES": 1000},
+    # Presence/pairing links live in this cache: a small cap makes Django cull them early (Connector shown as "verifying" forever).
+    "OPTIONS": {"MAX_ENTRIES": int(env("DJANGO_CACHE_MAX_ENTRIES", "20000"))},
 }}
 AUTH_PASSWORD_VALIDATORS = []
 LANGUAGE_CODE = "en-us"
