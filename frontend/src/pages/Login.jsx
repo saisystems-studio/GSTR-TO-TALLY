@@ -41,7 +41,11 @@ let detectInFlight = null
 // Pairing is attempted ONCE per enrollment per page load (success or failure): a 400 is never retried, and React
 // StrictMode's double effects / poll ticks cannot re-send it. A 429 starts a cooldown during which NO request is sent.
 const pairAttempted = new Set()
-let presenceTried = false
+// The server keeps a presence link for a limited time (and may drop it sooner), so the re-link is repeated whenever the
+// server no longer confirms the serial: at most once per PRESENCE_RETRY_MS, never after a permanent refusal (Retry clears it).
+const PRESENCE_RETRY_MS = 15000
+let presenceAt = 0
+let presenceBlocked = false
 let presenceFailure = ''
 const pairRejected = new Map()   // enrollment -> server's reason: never re-sent automatically, only by a Retry click or for a new enrollment
 const permanentRejection = error => error?.status >= 400 && error.status < 500 && ![408, 429].includes(error.status)
@@ -97,15 +101,18 @@ async function detectWithHealth(health, blocked = false) {
   // Already paired on this PC (earlier account, reinstall, other browser): it proves it is here so its Tally serial can be shown.
   // A Connector paired with another GSTR2Tally server cannot prove itself to this one; that is reported below, never as "reinstall".
   const env = { origin: window.location.origin, backendOrigin: import.meta.env.VITE_BACKEND_ORIGIN || '' }
-  if (health?.paired && !presenceTried && !connectorServesOtherBackend(health, env)) {
-    presenceTried = true
+  if (health?.paired && !presenceBlocked && Date.now() - presenceAt >= PRESENCE_RETRY_MS && !connectorServesOtherBackend(health, env)) {
+    presenceAt = Date.now()
     try {
       await relinkConnector(nexus.connectorPresence, CONNECTOR_HEALTH_URL, fetch, env)
+      presenceFailure = ''
       result = await nexus.detectTallySerial()
       if (result.detected) return result
     } catch (error) {
       if (noteThrottle(error)) return throttledResult()
-      if (!permanentRejection(error) && error?.code !== 'CONNECTOR_UPDATE_REQUIRED') presenceTried = false
+      if (['CONNECTOR_PROOF_INVALID', 'CHALLENGE_EXPIRED'].includes(error?.code)) { /* clears by itself: retried after PRESENCE_RETRY_MS */ }
+      else if (permanentRejection(error) || error?.code === 'CONNECTOR_UPDATE_REQUIRED') presenceBlocked = true
+      else presenceAt = 0   // network fault or Connector still starting: the next check may try again at once
       presenceFailure = error?.message || ''
     }
   }
@@ -279,7 +286,7 @@ export default function Login({ onLogin, notice }) {
     fetch('/__desktop/health', { cache: 'no-store' }).then(r => r.json()).then(body => { if (!stopped) setConnectorMissing(body?.connector_installed === false) }).catch(() => {})
     return () => { stopped = true }
   }, [connector])
-  const retryDetection = () => { pairAttempted.clear(); pairRejected.clear(); presenceTried = false; presenceFailure = ''; detectSerial() }
+  const retryDetection = () => { pairAttempted.clear(); pairRejected.clear(); presenceAt = 0; presenceBlocked = false; presenceFailure = ''; detectSerial() }
   useEffect(() => { if (notice) notify(notice, 'error') }, [notice])
 
   const switchMode = next => {
