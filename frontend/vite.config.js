@@ -1,6 +1,7 @@
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
-import { createReadStream, existsSync, readFileSync, statSync } from 'node:fs'
+import { createReadStream, existsSync, openSync, readFileSync, statSync } from 'node:fs'
+import { connect } from 'node:net'
 import { resolve } from 'node:path'
 import { spawn } from 'node:child_process'
 
@@ -64,6 +65,38 @@ function localConnector() {
   }
 }
 
+// Dev only: the page's /api proxy and the local Connector both need the Django backend on 127.0.0.1:8000. Without it the
+// Connector cannot pair, the serial is never verified (stuck on "TallyPrime detected, verifying…") and Nexus registration
+// never runs. Started here when nothing answers on that port (a running backend is reused). Set GSTR_DEV_BACKEND=0 to start
+// it yourself. Logs: backend/runserver.out.log and backend/runserver.err.log.
+export const DEV_BACKEND_PORT = 8000
+function portOpen(port) {
+  return new Promise(done => {
+    const socket = connect({ host: '127.0.0.1', port })
+    socket.setTimeout(1000)
+    socket.once('connect', () => { socket.destroy(); done(true) })
+    socket.once('timeout', () => { socket.destroy(); done(false) })
+    socket.once('error', () => done(false))
+  })
+}
+function localBackend() {
+  return {
+    name: 'local-backend',
+    async configureServer() {
+      if (process.env.VITEST || process.env.GSTR_DEV_BACKEND === '0') return
+      if (await portOpen(DEV_BACKEND_PORT)) { console.log(`[local-backend] reusing backend on http://127.0.0.1:${DEV_BACKEND_PORT}`); return }
+      const backend = resolve(__dirname, '../backend')
+      // python.exe, not pythonw.exe: runserver writes to stdout, which pythonw does not have.
+      const python = resolve(backend, '.venv/Scripts/python.exe')
+      if (!existsSync(python)) { console.warn('[local-backend] backend/.venv missing; start the backend yourself (manage.py runserver 127.0.0.1:8000).'); return }
+      const out = openSync(resolve(backend, 'runserver.out.log'), 'a'), err = openSync(resolve(backend, 'runserver.err.log'), 'a')
+      // Detached: it keeps running across dev-server restarts; the port check above prevents a second copy.
+      spawn(python, ['manage.py', 'runserver', `127.0.0.1:${DEV_BACKEND_PORT}`, '--noreload'], { cwd: backend, detached: true, stdio: ['ignore', out, err], windowsHide: true }).unref()
+      console.log(`[local-backend] started backend on http://127.0.0.1:${DEV_BACKEND_PORT}`)
+    },
+  }
+}
+
 export default defineConfig(({ command, mode }) => {
   // The local app (npm run dev) talks to the local Connector; builds and other modes keep their own settings.
   // A value you set yourself is kept; the one set here is refreshed when the dev server restarts in the same process.
@@ -75,7 +108,7 @@ export default defineConfig(({ command, mode }) => {
     process.env.GSTR_DEV_HEALTH_AUTO = '1'
   }
   return {
-    plugins: [react(), connectorDownloads(), localConnector()],
+    plugins: [react(), connectorDownloads(), localBackend(), localConnector()],
     server: { host: '127.0.0.1', port: 5173, strictPort: false, proxy: { '/api': 'http://127.0.0.1:8000' } },
   }
 })
