@@ -149,7 +149,7 @@ class DuplicateUploadGateTests(TestCase):
         self.assertIsInstance(changed_bytes, GSTImportBatch)
         self.assertEqual(changed_bytes.imported_rows, 0)
         self.assertEqual(changed_bytes.duplicate_rows, 1)
-        self.assertEqual(GSTInvoice.objects.filter(invoice_no="INV-1").count(), 1)
+        self.assertEqual(GSTInvoice.objects.filter(invoice_no="INV-1").exclude(processing_state="DUPLICATE").count(), 1)
 
     def test_multiple_files_same_gstin_all_new_invoices_are_all_imported(self):
         # request item #1 -- no fixed limit on how many files one GSTIN can
@@ -161,7 +161,7 @@ class DuplicateUploadGateTests(TestCase):
         self.assertEqual(first.imported_rows, 1)
         self.assertEqual(second.imported_rows, 1)
         self.assertEqual(third.imported_rows, 1)
-        self.assertEqual(GSTInvoice.objects.filter(invoice_no__in=["INV-1", "INV-2", "INV-3"]).count(), 3)
+        self.assertEqual(GSTInvoice.objects.filter(invoice_no__in=["INV-1", "INV-2", "INV-3"]).exclude(processing_state="DUPLICATE").count(), 3)
 
     def test_file_mixing_previously_imported_and_new_invoices_only_imports_the_new_ones(self):
         import_file(csv_file("file1.csv"), "GSTR2A", "")  # INV-1 already imported
@@ -173,8 +173,8 @@ class DuplicateUploadGateTests(TestCase):
         self.assertEqual(second.total_rows, 2)
         self.assertEqual(second.imported_rows, 1)
         self.assertEqual(second.duplicate_rows, 1)
-        self.assertEqual(GSTInvoice.objects.filter(invoice_no="INV-1").count(), 1)
-        self.assertEqual(GSTInvoice.objects.filter(invoice_no="INV-2").count(), 1)
+        self.assertEqual(GSTInvoice.objects.filter(invoice_no="INV-1").exclude(processing_state="DUPLICATE").count(), 1)
+        self.assertEqual(GSTInvoice.objects.filter(invoice_no="INV-2").exclude(processing_state="DUPLICATE").count(), 1)
 
     def test_different_company_gstin_same_invoice_number_both_accepted(self):
         # request items #3/#6 -- invoice identity is scoped by company GSTIN;

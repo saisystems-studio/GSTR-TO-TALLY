@@ -168,7 +168,7 @@ class ConnectorSafetyTests(unittest.TestCase):
             with agent.HB['lock']: agent.HB['busy'] = True
             release.wait(2)
             with agent.HB['lock']: agent.HB['busy'] = False
-        with patch.object(agent, 'api', fake_api), patch.object(agent, 'read_tally_identity', return_value=self.identity),              patch.object(agent, 'read_license_meta', return_value={}), patch.object(agent.time, 'sleep', lambda s: real_sleep(0.05)):
+        with patch.object(agent, 'api', fake_api), patch.object(agent, 'read_tally_identity', return_value=self.identity),              patch.object(agent, 'read_license_meta', return_value={}), patch.object(agent.time, 'sleep', lambda s: real_sleep(0.05)), patch.object(agent, 'HEARTBEAT_SECONDS', 0.05):
             threading.Thread(target=agent.heartbeat_loop, args=('https://x', cfg), daemon=True).start()
             real_sleep(0.2); job = threading.Thread(target=blocked_job); job.start()
             before = len(beats); real_sleep(0.5)
@@ -221,9 +221,43 @@ class GstinRegressionTests(unittest.TestCase):
         self.assertEqual(company_gstins(node), ['33ABCDE1234F1Z5'])
 
     def test_blank_xml_gstin_falls_back_to_taxunit_json_and_never_guesses(self):
+        import time
         import tally_local_agent as t
         xml = b'<ENVELOPE><COLLECTION><COMPANY NAME="Sai"><STATENAME>Tamil Nadu</STATENAME><GSTREGISTRATIONNUMBER></GSTREGISTRATIONNUMBER></COMPANY></COLLECTION></ENVELOPE>'
         with patch.object(t, 'tally_post', return_value=xml), patch.object(t, 'read_company_gstins_via_json', return_value=['33ABCDE1234F1Z5']):
             self.assertEqual(t.read_tally_identity()['company_gstin'], '33ABCDE1234F1Z5')
         with patch.object(t, 'tally_post', return_value=xml), patch.object(t, 'read_company_gstins_via_json', return_value=[]):
             self.assertEqual(t.read_tally_identity()['company_gstin'], '')
+
+
+class TallyStartDetectionTests(unittest.TestCase):
+    def test_tally_opening_is_noticed_within_about_a_second_and_wakes_the_heartbeat(self):
+        import time
+        import tally_local_agent as t
+        state = {'open': False}
+        def read(*_a, **_k):
+            t.HEALTH['tally'] = {'reachable': state['open'], 'serial': '1' if state['open'] else ''}
+            t.IDENTITY['at'] = time.monotonic()
+            return {}
+        t.HEALTH['tally'] = {'reachable': False, 'serial': ''}
+        t.TALLY_CHANGED.clear()
+        with patch.object(t, 'read_tally_identity', side_effect=read), patch.object(t, 'refresh_license'), \
+                patch.object(t, 'tally_port_open', side_effect=lambda: state['open']):
+            t.watch_tally(interval=10, max_age=8, closed_interval=0.05)
+            time.sleep(0.2)
+            self.assertFalse(t.TALLY_CHANGED.is_set())   # closed Tally: nothing to report, no full read either
+            state['open'] = True
+            self.assertTrue(t.TALLY_CHANGED.wait(1.0))   # opened: seen and reported at once
+            self.assertTrue(t.HEALTH['tally']['reachable'])
+
+
+class DevConnectorInstanceTests(unittest.TestCase):
+    """The local-backend Connector is a separate instance, like the Desktop one: it never shares the installed Connector's
+    port, data folder, single-instance name or backend."""
+    def test_separate_port_folder_lock_and_backend(self):
+        import subprocess, sys, os
+        probe = ("import dev_connector as d, tally_local_agent as a;"
+                 "print(a.HEALTH_PORT, a.APP_DIR.name, a.single_instance.args[0], d.BACKEND);"
+                 "\ntry:\n a.api('https://saiinfosysmdu.in', '/x')\nexcept ValueError: print('refused')")
+        out = subprocess.run([sys.executable, '-c', probe], cwd=os.path.dirname(os.path.abspath(__file__)), capture_output=True, text=True, timeout=60).stdout.split()
+        self.assertEqual(out, ['47835', 'GSTR2TallyDevConnector', 'Local\\GSTR2TallyDevConnector', 'http://127.0.0.1:8000', 'refused'])

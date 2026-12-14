@@ -4,6 +4,7 @@ from decimal import Decimal
 from gst_tally.services.party_ledger_name import clean_party_name, resolve_party_ledger_name
 from gst_tally.services.party_lookup import normalize_gstin, normalized_party_result
 from .validators import dec, money, state_name, transaction_type, valid_gstin
+from .debug_trace import trace, trace_enabled
 from .return_mapping import get_tally_mapping, rate_text
 from .round_off import UPLOADED
 
@@ -52,6 +53,7 @@ def normalized_vouchers(batch, company):
         owner_scope=owner_scope(batch.uploaded_by_id, (batch.company_details or {}).get("selected_tally_company")),
         gstin__in=invoice_gstins, is_active=True)}
     groups = OrderedDict()
+    seen_source_rows = {}
     for row in actionable.order_by("id"):
         party_gstin = normalize_gstin(row.customer_gstin)
         key = (party_gstin, row.invoice_no, row.invoice_date)
@@ -83,18 +85,19 @@ def normalized_vouchers(batch, company):
             # masters_for() builds every Party master straight from this same
             # voucher["party"] dict, so these two can never disagree by
             # construction (no separate/later party-name derivation exists).
-            party_diag = (getattr(party, "lookup_diagnostics", None) or {}) if party else {}
-            print("=== PARTY MASTER TRACE ===")
-            print("gstin:", party_gstin)
-            print("source_party_name:", source.get("party_name") or source.get("name") or "")
-            print("sandbox_lookup_attempted:", bool(party_diag.get("lookup_attempted")))
-            print("sandbox_http_status:", party_diag.get("http_status"))
-            print("sandbox_success:", normalized_party["name_source"] in {"SANDBOX_TRADE_NAME", "SANDBOX_LEGAL_NAME"})
-            print("sandbox_trade_name:", normalized_party["trade_name"] if normalized_party["name_source"] == "SANDBOX_TRADE_NAME" else "")
-            print("sandbox_legal_name:", normalized_party["legal_name"] if normalized_party["name_source"] in {"SANDBOX_TRADE_NAME", "SANDBOX_LEGAL_NAME"} else "")
-            print("persisted_trade_name:", getattr(party, "trade_name", "") or getattr(party, "legal_name", "") if party else "")
-            print("resolved_party_ledger_name:", party_name)
-            print("name_source:", name_source)
+            if trace_enabled():
+                party_diag = (getattr(party, "lookup_diagnostics", None) or {}) if party else {}
+                trace("=== PARTY MASTER TRACE ===")
+                trace("gstin:", party_gstin)
+                trace("source_party_name:", source.get("party_name") or source.get("name") or "")
+                trace("sandbox_lookup_attempted:", bool(party_diag.get("lookup_attempted")))
+                trace("sandbox_http_status:", party_diag.get("http_status"))
+                trace("sandbox_success:", normalized_party["name_source"] in {"SANDBOX_TRADE_NAME", "SANDBOX_LEGAL_NAME"})
+                trace("sandbox_trade_name:", normalized_party["trade_name"] if normalized_party["name_source"] == "SANDBOX_TRADE_NAME" else "")
+                trace("sandbox_legal_name:", normalized_party["legal_name"] if normalized_party["name_source"] in {"SANDBOX_TRADE_NAME", "SANDBOX_LEGAL_NAME"} else "")
+                trace("persisted_trade_name:", getattr(party, "trade_name", "") or getattr(party, "legal_name", "") if party else "")
+                trace("resolved_party_ledger_name:", party_name)
+                trace("name_source:", name_source)
             groups[key] = {"invoice_id": row.id, "invoice_number": row.invoice_no, "invoice_date": row.invoice_date.isoformat() if row.invoice_date else "",
                 "voucher_date": row.invoice_date.isoformat() if row.invoice_date else "",
                 "is_carry_forward": False,
@@ -118,6 +121,15 @@ def normalized_vouchers(batch, company):
                 "account_group": tally_mapping.account_group,
                 "place_of_supply": pos, "transaction_type": tx_type, "items": [], "taxable_total": "0", "cgst": "0", "sgst": "0", "igst": "0", "cess": "0", "other_charges": "0", "round_off": "0", "source_round_off": "0", "source_type": UPLOADED, "invoice_total": str(money(row.invoice_value)), "source_invoice_values": [], "source_rows": [], "source_trace": []}
         voucher = groups[key]
+        # Each source line (CSV/Excel row, JSON item) has a unique
+        # source_row_number, so a repeat within one invoice is the same line
+        # stored twice -- counting it again would double its amounts.
+        source_row_number = (row.source_line or {}).get("source_row_number")
+        if source_row_number not in (None, ""):
+            seen_rows = seen_source_rows.setdefault(key, set())
+            if source_row_number in seen_rows:
+                continue
+            seen_rows.add(source_row_number)
         exempt = _source_exempt(row)
         # rate_available distinguishes a genuinely-missing GST rate (source
         # has no Tax %/Rate of Tax column, or the cell is blank) from a real

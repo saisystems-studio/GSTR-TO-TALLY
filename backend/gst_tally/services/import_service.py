@@ -1,8 +1,10 @@
+from collections import Counter
 import logging
 from datetime import timedelta
 
 from django.conf import settings
 from django.db import transaction
+from django.db.models import Max
 from django.utils import timezone
 
 from gst_tally.models import GSTImportBatch, GSTInvoice, ProductLicense
@@ -17,6 +19,7 @@ from .import_summary import (
     prepare_invoice_for_retry,
     registry_rows_for_hashes,
     row_voucher_identity,
+    bulk_upsert_voucher_registry,
     upsert_voucher_registry,
 )
 from .party_lookup import normalize_gstin
@@ -120,10 +123,34 @@ def _dedupe_rows(rows, *, company_gstin, return_type, user, registry_by_hash=Non
         ) if active_batch else GSTInvoice.objects.none()
         existing = set(scope.values_list("dedup_fingerprint", flat=True))
     registry_by_hash = registry_by_hash or {}
+    # An invoice is unchanged or replaced as a whole: compare all of its
+    # re-uploaded lines with all of its still-actionable lines in the session.
+    # Re-adding only the changed lines next to the old ones would make both
+    # versions actionable, and voucher grouping would add them together.
+    actionable_by_invoice = _actionable_invoices_by_key(active_batch)
+    new_fps_by_invoice = {}
+    for row, fingerprint in zip(rows, row_fingerprints):
+        new_fps_by_invoice.setdefault(_invoice_key(row.get("customer_gstin"), row.get("invoice_no"),
+                                                   row.get("invoice_date")), []).append(fingerprint)
+    replaced_invoices = set()
     new_rows, prepared_retries, duplicate_count, already_imported_count = [], set(), 0, 0
     for row, fingerprint in zip(rows, row_fingerprints):
         voucher_hash = row.get("_voucher_identity_hash", "")
         registry = registry_by_hash.get(voucher_hash)
+        invoice_key = _invoice_key(row.get("customer_gstin"), row.get("invoice_no"), row.get("invoice_date"))
+        old_lines = actionable_by_invoice.get(invoice_key, [])
+        unchanged = bool(old_lines) and Counter(new_fps_by_invoice[invoice_key]) == Counter(
+            line.dedup_fingerprint for line in old_lines)
+        if (not registry or registry.import_status not in FINAL_SUCCESS_STATUSES) and old_lines and not unchanged:
+            if invoice_key not in replaced_invoices:
+                _retire_invoice_lines(old_lines)
+                replaced_invoices.add(invoice_key)
+            if not registry:
+                # Corrected invoice: its old lines are retired, these replace them.
+                row["_preview_status"] = "READY"
+                row["dedup_fingerprint"] = fingerprint
+                new_rows.append(row)
+                continue
         if registry and registry.import_status in FINAL_SUCCESS_STATUSES:
             # A. ALREADY_IMPORTED -- counted, never mutated, never resent.
             row["_preview_status"] = "ALREADY_IMPORTED"
@@ -131,7 +158,7 @@ def _dedupe_rows(rows, *, company_gstin, return_type, user, registry_by_hash=Non
             already_imported_count += 1
             continue
         if registry:
-            if registry.import_status == PENDING and fingerprint in existing:
+            if registry.import_status == PENDING and fingerprint in existing and invoice_key not in replaced_invoices:
                 # Nothing has ever actually been attempted for this voucher
                 # (PENDING means "uploaded, not yet validated/sent"), and the
                 # re-uploaded content is byte-for-byte identical to what is
@@ -148,6 +175,9 @@ def _dedupe_rows(rows, *, company_gstin, return_type, user, registry_by_hash=Non
             # B. RETRY_CANDIDATE -- once per voucher identity per upload
             # (multiple source rows can share one invoice-level identity).
             if voucher_hash not in prepared_retries:
+                if invoice_key in replaced_invoices:
+                    # Its lines were just retired above; drop the stale cached row.
+                    registry.refresh_from_db(fields=["latest_invoice"])
                 prepare_invoice_for_retry(registry)
                 prepared_retries.add(voucher_hash)
         elif fingerprint in existing:
@@ -160,6 +190,63 @@ def _dedupe_rows(rows, *, company_gstin, return_type, user, registry_by_hash=Non
         row["dedup_fingerprint"] = fingerprint
         new_rows.append(row)
     return new_rows, duplicate_count, already_imported_count, len(prepared_retries)
+
+
+def _invoice_key(party_gstin, invoice_no, invoice_date):
+    date_text = invoice_date.isoformat() if hasattr(invoice_date, "isoformat") else str(invoice_date or "")
+    return normalize_gstin(party_gstin), str(invoice_no or "").strip(), date_text
+
+
+def _actionable_invoices_by_key(batch):
+    if not batch:
+        return {}
+    grouped = {}
+    for invoice in batch.invoices.filter(processing_state__in=["PENDING", "RETRY"]).order_by("id"):
+        grouped.setdefault(_invoice_key(invoice.customer_gstin, invoice.invoice_no, invoice.invoice_date), []).append(invoice)
+    return grouped
+
+
+def _retire_invoice_lines(invoices):
+    """Same policy as import_summary.prepare_invoice_for_retry: a line with no
+    Tally attempt is removed; one with a Tally mapping is kept (PROTECT) but
+    marked REPLACED so it is never actionable again."""
+    for invoice in invoices:
+        if invoice.tally_vouchers.exists():
+            GSTInvoice.objects.filter(pk=invoice.pk).update(processing_state="REPLACED")
+        else:
+            GSTInvoice.objects.filter(pk=invoice.pk).delete()
+
+
+def _insert_invoices(batch, invoices):
+    """Insert unsaved GSTInvoice lines of one batch; returns (saved lines in insert order, failed count).
+
+    One bulk INSERT replaces a round trip per line (213 lines took ~4 s on SQL Server). SQL Server cannot return
+    the new ids from a bulk insert, so the lines are read back by id; the caller holds the batch row locked for the
+    whole upload, so nothing else adds lines to this batch meanwhile. If the bulk insert fails, every line is
+    inserted on its own exactly as before, so a bad value still only fails its own line."""
+    if not invoices:
+        return [], 0
+    before = batch.invoices.aggregate(last=Max("id"))["last"] or 0
+    try:
+        with transaction.atomic():
+            GSTInvoice.objects.bulk_create(invoices)
+    except Exception:
+        logger.exception("Bulk insert of %s invoice lines failed for batch %s; inserting one by one", len(invoices), batch.pk)
+    else:
+        saved = list(batch.invoices.filter(id__gt=before).order_by("id"))
+        if len(saved) == len(invoices):
+            for line in saved:
+                line.import_batch = batch
+            return saved, 0
+        raise RuntimeError(f"Bulk insert stored {len(saved)} of {len(invoices)} invoice lines for batch {batch.pk}")
+    saved, failed = [], 0
+    for invoice in invoices:
+        try:
+            invoice.save(force_insert=True)
+            saved.append(invoice)
+        except (TypeError, ValueError):
+            failed += 1
+    return saved, failed
 
 
 @transaction.atomic
@@ -203,10 +290,17 @@ def import_file(file_obj, return_type, return_period, user=None, selected_tally_
         row["_voucher_identity_hash"] = voucher_hash
     owner = user if user and user.is_authenticated else None
     # An open session is continued only by the user who owns it. Another user of the same company gets their own batch.
-    active_batch = GSTImportBatch.objects.select_for_update().filter(
-        uploaded_by=owner, isolated_at__isnull=True, company_gstin=company_gstin, gst_return_type=return_type,
-        company_scope_id=company_scope_id, expires_at__gt=timezone.now(),
-    ).order_by("-uploaded_at").first() if company_gstin else None
+    # A file without its own company GSTIN (e.g. the GSTR-2A portal CSV)
+    # still continues the owner's open session: company_scope_id was built
+    # from the blank file GSTIN plus the selected Tally company, and is never
+    # rewritten when the company is verified later, so it identifies exactly
+    # that earlier upload. Without this every re-upload of such a file
+    # started a new session and skipped duplicate detection entirely.
+    session_filter = {"uploaded_by": owner, "isolated_at__isnull": True, "gst_return_type": return_type,
+                      "company_scope_id": company_scope_id, "expires_at__gt": timezone.now()}
+    if company_gstin:
+        session_filter["company_gstin"] = company_gstin
+    active_batch = GSTImportBatch.objects.select_for_update().filter(**session_filter).order_by("-uploaded_at").first()
     registry_by_hash = (
         registry_rows_for_hashes(
             batch=active_batch,
@@ -255,8 +349,8 @@ def import_file(file_obj, return_type, return_period, user=None, selected_tally_
     if not active_batch and summary:
         batch.company_import_summary = summary
         batch.save(update_fields=["company_import_summary", "updated_at"])
-    invoices = []
     failed_rows = 0
+    prepared = []
     for row in new_rows:
         try:
             row.pop("_voucher_identity_hash", None)
@@ -273,16 +367,21 @@ def import_file(file_obj, return_type, return_period, user=None, selected_tally_
                 voucher_date, carry = posting_date_for(invoice_date, original_period, posting_period)
                 row.update(voucher_date=voucher_date, is_carry_forward=carry,
                            original_period=original_period, posting_period=posting_period)
-            invoice = GSTInvoice.objects.create(import_batch=batch, **row)
-            invoices.append(invoice)
-            if summary:
-                upsert_voucher_registry(batch, invoice)
+            prepared.append(GSTInvoice(import_batch=batch, **row))
         except (TypeError, ValueError):
             failed_rows += 1
+    invoices, insert_failures = _insert_invoices(batch, prepared)
+    failed_rows += insert_failures
+    if summary and invoices:
+        bulk_upsert_voucher_registry(batch, invoices)
     # Keep duplicate source rows in the persisted preview. They are never
     # actionable (processing_state=DUPLICATE), but hiding them made a re-upload
     # look like data had disappeared and prevented users from inspecting the
     # complete file. Voucher generation only selects PENDING/RETRY rows.
+    # A continued session already holds these lines; storing another copy
+    # on every re-upload would only multiply the preview.
+    lines_in_batch = set(batch.invoices.values_list("dedup_fingerprint", flat=True)) if active_batch else set()
+    duplicate_lines = []
     for row in rows:
         if row.get("_preview_status") != "ALREADY_IMPORTED":
             continue
@@ -301,9 +400,13 @@ def import_file(file_obj, return_type, return_period, user=None, selected_tally_
                 cgst=duplicate_row.get("cgst"), sgst=duplicate_row.get("sgst"), igst=duplicate_row.get("igst"),
                 invoice_value=duplicate_row.get("invoice_value"),
             )
-            GSTInvoice.objects.create(import_batch=batch, **duplicate_row)
+            if duplicate_row["dedup_fingerprint"] in lines_in_batch:
+                continue
+            lines_in_batch.add(duplicate_row["dedup_fingerprint"])
+            duplicate_lines.append(GSTInvoice(import_batch=batch, **duplicate_row))
         except (TypeError, ValueError):
             failed_rows += 1
+    failed_rows += _insert_invoices(batch, duplicate_lines)[1]
     # This is the upload's actionable-row count, not the number of retained
     # rows accumulated in the active session.  The permanent summary holds
     # the aggregate session total.

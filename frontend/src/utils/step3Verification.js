@@ -65,3 +65,14 @@ export function step3Rows(result, local) {
     ['Ready for Import', 'Ready', ready ? 'Ready' : 'Not ready', ready],
   ]
 }
+
+// The GST portal's GSTR-2A/2B CSV/Excel exports often carry no company GSTIN at all (only supplier GSTINs), so Company
+// Verification ends with SOURCE_COMPANY_GSTIN_MISSING. The backend never borrows the open Tally company's GSTIN on its own;
+// this offers it to the user as an explicit choice instead. Returns null unless that exact situation applies.
+export function missingSourceGstinChoice(companyResult) {
+  if (!companyResult || companyResult.company_verified) return null
+  if ((companyResult.company_error || companyResult.verification_result) !== 'SOURCE_COMPANY_GSTIN_MISSING') return null
+  const gstin = String(companyResult.current_tally_company_gstin || '').trim().toUpperCase()
+  if (!/^[0-9]{2}[A-Z0-9]{13}$/.test(gstin)) return null
+  return { gstin, companyName: String(companyResult.current_tally_company_name || '').trim() }
+}

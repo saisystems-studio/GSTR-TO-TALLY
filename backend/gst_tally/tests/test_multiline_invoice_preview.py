@@ -40,7 +40,10 @@ class MultiLineInvoicePreviewTests(TestCase):
     def test_all_formats_retain_lines_and_validate_aggregated_totals(self):
         for extension in ('csv', 'xlsx', 'json'):
             with self.subTest(extension=extension):
-                batch = import_file(self.source(extension, invoice=extension), 'GSTR1', '')
+                # A separate user per format keeps each upload in its own session
+                # (one user's uploads within 24h continue a single session).
+                user = get_user_model().objects.create_user(username=f'multiline-{extension}')
+                batch = import_file(self.source(extension, invoice=extension), 'GSTR1', '', user=user)
                 self.assertEqual(batch.invoices.count(), 2)
                 self.assertEqual(batch.duplicate_rows, 0)
                 vouchers = normalized_vouchers(batch, {'state': 'Tamil Nadu'})
@@ -68,8 +71,11 @@ class MultiLineInvoicePreviewTests(TestCase):
         user = get_user_model().objects.create_user(username='multiline-preview')
         import_file(self.source('csv'), 'GSTR1', '', user=user)
         repeated = import_file(self.source('csv'), 'GSTR1', '', user=user)
-        self.assertEqual(repeated.invoices.count(), 0)
+        # The repeat continues the same session: both lines are recognised as
+        # duplicates and nothing new becomes actionable.
+        self.assertEqual(repeated.imported_rows, 0)
         self.assertEqual(repeated.duplicate_rows, 2)
+        self.assertEqual(repeated.invoices.exclude(processing_state='DUPLICATE').count(), 2)
 
     def test_different_dates_and_parties_remain_separate(self):
         batch = import_file(self.source('csv'), 'GSTR1', '')

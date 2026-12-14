@@ -222,14 +222,14 @@ class BulkPartyLookupTests(TestCase):
     @override_settings(GST_LOOKUP_ENABLED=False, GST_LOOKUP_PROVIDER="")
     def test_get_returns_unique_valid_gstins_and_only_required_fields(self):
         response = self.request()
-        self.assertEqual([row["gstin"] for row in response.data["parties"]], [GSTIN_2, GSTIN_1, "-"])
+        self.assertEqual([row["gstin"] for row in response.data["parties"]], [GSTIN_2, GSTIN_1])
         self.assertEqual(
             set(response.data["parties"][0]),
             {"gstin", "trade_name", "legal_name", "principal_place_of_business",
              "name", "address", "state", "pincode", "country", "registration_type",
              "gstin_status", "name_source", "lookup_status", "status", "reason", "warning_reason",
              "tally_ready", "party_name", "warning", "diagnostics",
-             "party_details_complete", "sandbox_lookup"},
+             "party_details_complete", "sandbox_lookup", "data_source", "warning_code"},
         )
         self.assertEqual(response.data["configuration_error"], "GSTIN lookup source is not configured.")
 
@@ -382,7 +382,8 @@ class BulkPartyLookupTests(TestCase):
         self.assertEqual(response.data["failed"], 0)
         self.assertEqual(GSTParty.objects.count(), 2)
         self.assertEqual(response.data["complete_from_cache"], 0)
-        self.assertEqual(response.data["complete_from_jamku"], 2)
+        self.assertEqual(response.data["complete_from_sandbox"], 2)
+        self.assertEqual(response.data["complete_from_jamku"], 0)
         self.assertEqual(response.data["sent_to_fallback"], 0)
         self.assertEqual(response.data["completed_by_fallback"], 0)
         self.assertEqual(response.data["still_incomplete"], 0)
@@ -565,6 +566,13 @@ class SandboxFailureDataPreservationTests(TestCase):
     state/pincode for every already-enriched party in one batch, because the
     old fallback path unconditionally overwrote every field from the (empty)
     source dict regardless of what the existing record already held."""
+
+    def setUp(self):
+        # Sandbox credentials live in the database now; these tests mock the
+        # lookup itself, so only the "is it configured" gate needs to pass.
+        patcher = patch("gst_tally.services.party_lookup.lookup_is_configured", return_value=True)
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     @patch.object(GSTLookupService, "lookup_cached", side_effect=GSTLookupProviderError("sandbox returned HTTP 500"))
     def test_existing_good_data_survives_a_later_sandbox_failure(self, _lookup_cached):

@@ -113,6 +113,17 @@ COMPANY_ALIASES = [
     "Company GSTIN", "Company GST", "Supplier GSTIN", "Seller GSTIN",
     "My GSTIN", "Taxpayer GSTIN",
 ]
+# Which per-row column names the return owner depends on the return type.
+# GSTR-1 is filed by the seller, so "Supplier/Seller GSTIN" is the company.
+# GSTR-2A/2B are the buyer's inward returns: there the supplier is the
+# counterparty (it must never become the expected Tally company; a bare
+# "GSTIN" column is mapped to the supplier there too) and the
+# recipient column is the company itself.
+_INWARD_COMPANY_ALIASES = [alias for alias in COMPANY_ALIASES if alias not in {"GSTIN", "Supplier GSTIN", "Seller GSTIN"}] + [
+    "GSTIN of recipient", "Recipient GSTIN", "GSTIN/UIN of Recipient", "Recipient GSTIN/UIN",
+]
+COMPANY_ALIASES_BY_RETURN = {"GSTR1": COMPANY_ALIASES, "GSTR2A": _INWARD_COMPANY_ALIASES,
+                             "GSTR2B": _INWARD_COMPANY_ALIASES}
 FILENAME_GSTIN = re.compile(r"(?<![A-Z0-9])([0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][0-9A-Z]Z[0-9A-Z])(?![A-Z0-9])")
 
 KNOWN_GST_RATES = [Decimal(v) for v in ("0", "0.1", "0.25", "1", "1.5", "3", "5", "6", "7.5", "12", "18", "28", "40")]
@@ -525,6 +536,7 @@ def _finalize_tabular(raw_rows, return_type, source_type, header_diag, source_fo
         logger.info("Skipped %s portal invoice-total rows (Rate '-') duplicating per-rate detail rows", total_rows_skipped)
     rows, parties, company_candidates, company_source = [], {}, [], {}
     party_gstin_field, _ = PARTY_FIELDS[return_type]
+    company_aliases = COMPANY_ALIASES_BY_RETURN.get(return_type, COMPANY_ALIASES)
     # The return-owner's own GSTIN, when the sheet has one (see
     # _extract_company_gstin_from_summary): checked first so a genuine
     # summary-block GSTIN wins even on a sheet that also happens to carry a
@@ -539,7 +551,7 @@ def _finalize_tabular(raw_rows, return_type, source_type, header_diag, source_fo
         canonical["source_line"] = json_safe({"source_row_number": row_number, **source})
         rows.append(canonical)
         add_source_party(parties, canonical.get(party_gstin_field, ""), source)
-        company_value = first_value(source, COMPANY_ALIASES)
+        company_value = first_value(source, company_aliases)
         if company_value:
             company_candidates.append(company_value)
             company_source = source

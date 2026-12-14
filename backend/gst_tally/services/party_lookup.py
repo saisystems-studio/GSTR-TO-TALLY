@@ -1,3 +1,4 @@
+import json
 from .gst_lookup.service import active_provider_name
 import re
 import logging
@@ -21,6 +22,15 @@ GSTIN_PATTERN = re.compile(r"^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][0-9A-Z]Z[0-9A-Z]$")
 
 def normalize_gstin(value): return str(value or "").strip().upper()
 def valid_gstin(value): return bool(GSTIN_PATTERN.fullmatch(value))
+def _json_safe(value):
+    """Diagnostics are stored in a JSON column and must never break a lookup:
+    anything json can't encode (bytes bodies, datetimes, ...) is kept as text."""
+    try:
+        return json.loads(json.dumps(value or {}, default=str))
+    except (TypeError, ValueError):
+        return {}
+
+
 def lookup_is_configured(): return GSTLookupService.configured()
 def lookup_configuration_message():
     return "GSTIN lookup source is not configured." if GSTLookupService.configuration_issues() else ""
@@ -33,7 +43,7 @@ def party_is_complete(party):
     return bool(party and party.party_data_status != "Incomplete" and
                 valid_gstin(normalize_gstin(party.gstin)) and has_name)
 def party_has_address(party): return bool(party and has_usable_text(party.principal_place_of_business))
-def party_eligibility(party, source_name="", gstin="", source_state=""):
+def party_eligibility(party, source_name="", gstin="", source_state="", provider_name=None):
     """Authoritative eligibility. Presentation statuses are deliberately not inputs.
 
     Sandbox taxpayer lookup is OPTIONAL ENRICHMENT, never an eligibility
@@ -60,7 +70,11 @@ def party_eligibility(party, source_name="", gstin="", source_state=""):
     state = (getattr(party, "state_name", "") if party else "") or source_state or state_name_for_gstin_prefix(gstin[:2])
     if not has_usable_text(state):
         return {"tally_ready": False, "reason": "Sandbox taxpayer state is unavailable", "party_name": name, "name_source": "Sandbox"}
-    sandbox = str(active_provider_name() or "").strip().lower() == "sandbox"
+    # Callers looping over a batch pass provider_name so the active provider
+    # (a database read) is resolved once per batch, not once per party.
+    if provider_name is None:
+        provider_name = active_provider_name()
+    sandbox = str(provider_name or "").strip().lower() == "sandbox"
     sandbox_real_name = party and str(getattr(party, "lookup_source", "") or "").strip().lower() == "sandbox" and (
         (has_usable_text(getattr(party, "trade_name", "")) and normalize_gstin(party.trade_name) != gstin) or
         (has_usable_text(getattr(party, "legal_name", "")) and normalize_gstin(party.legal_name) != gstin)
@@ -303,7 +317,7 @@ def normalized_party_result(gstin, party=None, source=None, lookup_status=""):
         # `lookup_status` (this record's own fetch outcome). Only populated
         # once genuinely resolved (Sandbox today; IMPORT_SOURCE if a source
         # file ever carries it) -- never guessed.
-        "gstin_status": (party.registration_status if party else "") or "",
+        "gstin_status": (getattr(party, "registration_status", "") if party else "") or "",
         "name_source": name_source,
         "lookup_status": lookup_status or (party.lookup_status if party else ""),
         "party_details_complete": party_details_complete,
@@ -414,7 +428,7 @@ def _process_gstin(gstin, batch=None, force=False):
                                                                 force_refresh=force,
                                                                 company_gstin=batch.company_gstin if batch else "")
         party = GSTParty.objects.get(gstin=gstin)
-        diag = _details.get("_diagnostics", {})
+        diag = _json_safe(_details.get("_diagnostics", {}))
         party._lookup_diagnostics = diag
         party.lookup_diagnostics = diag
         party.save(update_fields=["lookup_diagnostics", "updated_at"])
@@ -532,15 +546,17 @@ def _process_gstin(gstin, batch=None, force=False):
         # BatchPartiesView retry-eligibility check matches this exact string.
         return "Failed", _record_status(gstin, "Failed", "Provider request failed", existing)
 
-def result_row(gstin, status, party=None, reason=""):
+def result_row(gstin, status, party=None, reason="", provider_name=None):
     # "Pending" means this GSTIN has never actually been looked up yet (no
     # GSTParty record, or one that was never queried) -- it is NOT a
     # configuration problem, and must never be reported as one merely
     # because no attempt has happened. A genuinely unconfigured provider is
     # reported through lookup_configured/configuration_error instead.
     reasons = {"Invalid": "Invalid GSTIN", "Not Found": "No taxpayer data returned","Rate Limited": "Provider rate limit", "Pending": "Sandbox taxpayer lookup has not been attempted yet.","Failed": "Processing failed", "Incomplete": "Required party details are incomplete"}
-    eligibility = party_eligibility(party, gstin=gstin)
-    sandbox = str(active_provider_name() or "").strip().lower() == "sandbox"
+    if provider_name is None:
+        provider_name = active_provider_name()
+    eligibility = party_eligibility(party, gstin=gstin, provider_name=provider_name)
+    sandbox = str(provider_name or "").strip().lower() == "sandbox"
     controlled_failure = status in {"Invalid", "Incomplete", "Not Found", "Rate Limited", "Failed", "Sandbox Lookup Failed",
                                     "Sandbox Not Configured", "OTP Required", "Sandbox Session Required", "Sandbox Session Failed"}
     if not controlled_failure and not sandbox and eligibility["tally_ready"] and eligibility.get("name_source") == "GSTIN":

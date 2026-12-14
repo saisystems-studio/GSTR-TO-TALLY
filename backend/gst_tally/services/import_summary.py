@@ -232,6 +232,67 @@ def upsert_voucher_registry(batch, invoice, *, import_status=PENDING, tally_crea
     return registry
 
 
+@transaction.atomic
+def bulk_upsert_voucher_registry(batch, invoices):
+    """upsert_voucher_registry(batch, invoice) (status PENDING) for every invoice of one upload, in a handful of
+    queries instead of ~7 per invoice line. Same lookup, same defaults and the same outcome as calling it once per
+    invoice in ``invoices`` order: lines that share a voucher identity end with the last of them as latest_invoice."""
+    if not invoices:
+        return []
+    now = timezone.now()
+    details = batch.company_details or {}
+    company_scope_id = company_scope_id_for(
+        company_gstin=batch.company_gstin,
+        return_type=batch.gst_return_type,
+        selected_tally_company=str(details.get("selected_tally_company") or details.get("company_name") or ""),
+        stable_tally_company_id=details.get("stable_tally_company_id", ""),
+    )
+    latest = {}
+    for invoice in invoices:
+        identity = invoice_identity(invoice, company_scope_id=company_scope_id)
+        latest[identity["voucher_identity_hash"]] = (invoice, identity)
+    existing = {
+        row.voucher_identity_hash: row
+        for row in GSTTallyVoucherRegistry.objects.select_for_update().filter(
+            batch=batch, company_gstin=batch.company_gstin, company_scope_id=company_scope_id,
+            return_type=batch.gst_return_type, voucher_identity_hash__in=list(latest))
+    }
+    created, updated = [], []
+    for voucher_hash, (invoice, identity) in latest.items():
+        defaults = {
+            **identity,
+            "company_scope_id": company_scope_id,
+            "import_summary": batch.company_import_summary,
+            "latest_invoice": invoice,
+            "import_status": PENDING,
+            "tally_created": False,
+            "tally_altered": False,
+            "tally_voucher_identifier": "",
+            "last_seen_at": now,
+            "last_retry_at": now if PENDING in RETRYABLE_STATUSES else None,
+            "imported_at": None,
+            "last_error_code": "",
+            "last_error_message": "",
+        }
+        row = existing.get(voucher_hash)
+        if row is None:
+            created.append(GSTTallyVoucherRegistry(batch=batch, **defaults))
+        else:
+            for field, value in defaults.items():
+                setattr(row, field, value)
+            row.updated_at = now
+            updated.append(row)
+    if created:
+        GSTTallyVoucherRegistry.objects.bulk_create(created)
+    if updated:
+        fields = ["company_name", "transaction_type", "party_gstin", "invoice_number", "invoice_date", "import_summary",
+                  "latest_invoice", "import_status", "tally_created", "tally_altered", "tally_voucher_identifier",
+                  "last_seen_at", "last_retry_at", "imported_at", "last_error_code", "last_error_message", "updated_at"]
+        GSTTallyVoucherRegistry.objects.bulk_update(updated, fields)
+    GSTInvoice.objects.filter(pk__in=[invoice.pk for invoice in invoices]).update(processing_state="PENDING")
+    return created + updated
+
+
 def registry_rows_for_hashes(*, batch, company_gstin, return_type, voucher_hashes, company_scope_id=None):
     queryset = GSTTallyVoucherRegistry.objects.filter(
         batch=batch,

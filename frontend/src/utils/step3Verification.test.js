@@ -80,3 +80,13 @@ test('a GSTIN mismatch shows both the uploaded and the detected GSTIN', () => {
   const r = { ...good(), company: { gstin_match: false, source_gstin: '33AAAAA0000A1Z5', tally_gstin: '29BBBBB0000B1Z5', name: 'Co' } }
   assert.deepEqual(row(step3Rows(r, null), 'Company GSTIN Detected').slice(1, 4), ['33AAAAA0000A1Z5', '29BBBBB0000B1Z5 (Co)', false])
 })
+
+test('a return without its own company GSTIN offers the open Tally company GSTIN as an explicit choice', async () => {
+  const { missingSourceGstinChoice } = await import('./step3Verification.js')
+  const missing = { company_verified: false, company_error: 'SOURCE_COMPANY_GSTIN_MISSING', current_tally_company_gstin: '33abcfm7979b1z7', current_tally_company_name: 'D' }
+  assert.deepEqual(missingSourceGstinChoice(missing), { gstin: '33ABCFM7979B1Z7', companyName: 'D' })
+  assert.equal(missingSourceGstinChoice({ ...missing, company_error: 'COMPANY_GSTIN_MISMATCH' }), null)   // a real mismatch is never offered
+  assert.equal(missingSourceGstinChoice({ ...missing, current_tally_company_gstin: '' }), null)
+  assert.equal(missingSourceGstinChoice({ ...missing, company_verified: true }), null)
+  assert.equal(missingSourceGstinChoice(null), null)
+})

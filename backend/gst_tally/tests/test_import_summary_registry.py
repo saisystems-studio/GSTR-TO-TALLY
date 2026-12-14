@@ -177,7 +177,7 @@ class ImportSummaryRegistryTests(TestCase):
             source_invoice_number="INV-1", party_gstin=SUPPLIER_GSTIN,
             tally_company="Test Co", import_status="Imported",
         )
-        invoice_count_before = GSTInvoice.objects.filter(invoice_no="INV-1").count()
+        invoice_count_before = GSTInvoice.objects.filter(invoice_no="INV-1").exclude(processing_state="DUPLICATE").count()
 
         retry = import_file(
             csv_upload("april-retry.csv", COMPANY_GSTIN, [("INV-1", "01-08-2026", "100", "118")]),
@@ -186,7 +186,7 @@ class ImportSummaryRegistryTests(TestCase):
 
         self.assertEqual(retry.imported_rows, 0)
         self.assertEqual(retry.duplicate_rows, 1)
-        self.assertEqual(GSTInvoice.objects.filter(invoice_no="INV-1").count(), invoice_count_before)
+        self.assertEqual(GSTInvoice.objects.filter(invoice_no="INV-1").exclude(processing_state="DUPLICATE").count(), invoice_count_before)
         mapping = TallyVoucherMapping.objects.get(idempotency_key="test-already-imported-key")
         self.assertEqual(mapping.invoice_id, inv1.pk)
         self.assertEqual(mapping.import_status, "Imported")

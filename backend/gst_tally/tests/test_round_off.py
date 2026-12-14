@@ -179,7 +179,8 @@ class MultiRateGroupingTests(SimpleTestCase):
 
     def test_component_total_helper_sums_every_field_once_not_per_rate_row(self):
         voucher = uploaded_voucher("125837.00", "13981.58", "13981.58", "153800.16", other_charges="10.00")
-        self.assertEqual(str(component_total(voucher)), "153800.16")
+        # Other Charges is posted as its own ledger line, so it is part of the total.
+        self.assertEqual(str(component_total(voucher)), "153810.16")
 
 
 class VoucherPreviewFieldsTests(SimpleTestCase):
@@ -349,9 +350,10 @@ class SourceFormatCoverageTests(TestCase):
         self.assertEqual(voucher_source_type(voucher), UPLOADED)
         self.assertEqual(voucher["other_charges"], "25.00")
         result = resolve_round_off(voucher)
-        self.assertEqual(result["component_total"], "1180.00")
-        self.assertEqual(result["suggested_round_off"], "0")
-        self.assertEqual(result["status"], "Review Required")
+        # 1000 + 90 + 90 + 25 Other Charges = 1205: an exact match, not a mismatch.
+        self.assertEqual(result["component_total"], "1205.00")
+        self.assertEqual(result["difference"], "0.00")
+        self.assertNotEqual(result["status"], "Review Required")
 
 
 class ValidateVoucherIntegrationTests(SimpleTestCase):

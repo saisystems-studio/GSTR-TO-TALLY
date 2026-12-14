@@ -1,7 +1,7 @@
 ﻿param(
     [string]$PythonExe = "python",
     [Parameter(Mandatory = $true)][string]$Origin,
-    [string]$Version = "1.3.3",
+    [string]$Version = "1.3.4",
     [string]$InstallerBaseName = "GSTR2Tally_Connector_Setup",
     [switch]$DevLoopback,
     [string]$InnoSetupCompiler = ""

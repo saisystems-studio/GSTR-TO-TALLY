@@ -1,5 +1,5 @@
 """Universal Nexus API client (parallel to nexus_auth; never imported by it).
-Client secret stays in backend env. Payloads are passed through untouched: field names must come from the
+Client credential comes from credentials.current() (encrypted store pushed by Nexus, else backend .env). Payloads are passed through untouched: field names must come from the
 Nexus contract, not from guesses here."""
 import json
 import logging
@@ -9,6 +9,9 @@ import urllib.error
 import urllib.request
 
 from django.conf import settings
+from django.views.decorators.debug import sensitive_variables
+
+from . import credentials, redact
 
 log = logging.getLogger(__name__)
 _tl = threading.local()
@@ -40,8 +43,18 @@ ENDPOINTS = {
 
 class UniversalError(Exception):
     def __init__(self, status, code, message, body=None):
+        message = redact.redact(message)  # error text and Nexus bodies reach API responses: never a secret
         super().__init__(message)
-        self.status, self.code, self.message, self.body = status, code, message, body or {}
+        self.status, self.code, self.message, self.body = status, code, message, redact.redact(body or {})
+
+
+AUTH_REJECTED = {"UNAUTHENTICATED", "UNAUTHORIZED", "HTTP_ERROR"}  # NOT INVALID_CREDENTIALS: that is a customer's wrong password
+REJECTED_MESSAGE = ("Nexus rejected GSTR's client credentials (expired or revoked). Rotate the secret in Nexus so the new one is pushed "
+                    "to GSTR, or set it with `manage.py nexus_credentials set`.")
+
+
+def _auth_rejected(e):
+    return e.status == 401 and str(e.code).upper() in AUTH_REJECTED
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -50,8 +63,7 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 
 
 def is_configured():
-    s = settings
-    return bool(s.NEXUS_UNIVERSAL_CLIENT_ID and s.NEXUS_UNIVERSAL_CLIENT_SECRET and s.NEXUS_UNIVERSAL_PROJECT_CODE)
+    return bool(settings.NEXUS_UNIVERSAL_PROJECT_CODE and credentials.current())
 
 
 def call(name, payload=None, idempotency_key=None):
@@ -67,15 +79,45 @@ def call(name, payload=None, idempotency_key=None):
 
 
 def _call(name, payload=None, idempotency_key=None):
+    """One attempt. A 401 for the client credential (rotated/revoked) is retried with a freshly read credential (store bypassing the
+    cache, then the previous secret inside its grace window, then .env); a 401 is raised before Nexus does any work, so this is safe
+    for non-idempotent calls too."""
     if not settings.NEXUS_UNIVERSAL_ENABLED:
         raise UniversalError(503, "universal_disabled", "Universal mode is disabled")
-    if not is_configured():
+    creds = credentials.current() if settings.NEXUS_UNIVERSAL_PROJECT_CODE else None
+    if creds is None:
         raise UniversalError(503, "not_configured", "Universal credentials are not configured")
+    try:
+        data = _send(name, payload, idempotency_key, creds)
+        if creds.source == "store" and creds.status != "ACTIVE":
+            credentials.mark_ok(creds)
+        return data
+    except UniversalError as e:
+        if not _auth_rejected(e):
+            raise
+        first = e
+    for alt in credentials.fallbacks(creds):
+        log.warning("nexus_universal %s: client credential %s (%s) rejected; retrying with %s credential %s",
+                    name, creds.hint, creds.source, alt.source, alt.hint)
+        try:
+            data = _send(name, payload, idempotency_key, alt)
+        except UniversalError as e:
+            if not _auth_rejected(e):
+                raise
+            continue
+        credentials.mark_ok(alt)
+        return data
+    credentials.mark_rejected(creds, first.code)
+    raise UniversalError(401, "NEXUS_CREDENTIALS_REJECTED", REJECTED_MESSAGE, {"code": "NEXUS_CREDENTIALS_REJECTED"})
+
+
+@sensitive_variables("creds", "headers")
+def _send(name, payload, idempotency_key, creds):
     url = settings.NEXUS_UNIVERSAL_BASE_URL.rstrip("/") + "/" + ENDPOINTS[name]
     headers = {
         "Content-Type": "application/json",
-        "X-Client-Id": settings.NEXUS_UNIVERSAL_CLIENT_ID,
-        "X-Client-Secret": settings.NEXUS_UNIVERSAL_CLIENT_SECRET,
+        "X-Client-Id": creds.client_id,
+        "X-Client-Secret": creds.secret,
     }
     if idempotency_key:
         headers["Idempotency-Key"] = idempotency_key  # contract: not persisted on Universal register; external_customer_id is the dedupe

@@ -7,7 +7,7 @@ import { REASONS } from '../../utils/pairingState'
 import { CODE_MESSAGES, deriveConnectorState, PAIR_TIMEOUT_MESSAGE, runPairing } from '../../utils/connectorState'
 import { checkConnectorNow, serverStatusMonitor } from '../../utils/serverStatus'
 import { startConnector, useConnectorHealth } from '../../utils/connectorMonitor'
-import { pairingState, step3Complete, step3Rows } from '../../utils/step3Verification'
+import { missingSourceGstinChoice, pairingState, step3Complete, step3Rows } from '../../utils/step3Verification'
 
 export default function Step3Verification({ companyInfo, companyResult, licenseResult, confirmLoading, confirmProgress = '', confirmDone, confirmError, onSelectGstin, onConfirmMasters, onRetryLicense }) {
   const [visible, setVisible] = useState(true)
@@ -35,6 +35,8 @@ export default function Step3Verification({ companyInfo, companyResult, licenseR
   }
   useEffect(() => { setVisible(true); setTransferDismissed(false) }, [licenseResult, companyResult])
   const needsPick = companyInfo?.error === 'MULTIPLE_COMPANY_GSTINS' && !companyResult
+  const gstinChoice = missingSourceGstinChoice(companyResult)
+  const [gstinChoiceBusy, setGstinChoiceBusy] = useState(false)
   const complete = step3Complete(licenseResult, local) && companyResult?.company_details_saved === true && companyResult?.company_verified === true
   // Fresh verification passed on every mandatory row (Tally connected, correct company/GSTIN, licence, product limit, paired): go to
   // Step 4 once per verification result. Genuine failures never reach this branch; a failed Step 4 start is not auto-retried in a loop.
@@ -77,6 +79,14 @@ export default function Step3Verification({ companyInfo, companyResult, licenseR
           <option value="">Select source GSTIN</option>
           {(companyInfo.company_gstin_candidates || []).map(value => <option key={value}>{value}</option>)}
         </select>}
+        {gstinChoice && <aside className="step3-help" role="status">
+          <strong>This return file does not include your company GSTIN</strong>
+          <span>GST portal CSV/Excel downloads often list only supplier GSTINs. The company open in TallyPrime is {gstinChoice.companyName ? `${gstinChoice.companyName} ` : ''}({gstinChoice.gstin}). Use it only if this return belongs to that company.</span>
+          <LoadingButton className="step3-primary" loading={gstinChoiceBusy} disabled={gstinChoiceBusy}
+            onClick={async () => { setGstinChoiceBusy(true); try { await onSelectGstin?.(gstinChoice.gstin) } finally { setGstinChoiceBusy(false) } }}>
+            Use GSTIN {gstinChoice.gstin}
+          </LoadingButton>
+        </aside>}
         {licenseResult && <>
           {showBanner && <aside className="step3-help" role="status"><strong>{view.title}</strong><span>{view.message}</span></aside>}
           <div className="step3-table-wrap"><table className="step3-table">

@@ -289,6 +289,9 @@ class _FakeInvoiceQuery:
     def __init__(self, rows):
         self.rows = rows
 
+    def filter(self, **_kwargs):
+        return self
+
     def order_by(self, _field):
         return self.rows
 
@@ -326,10 +329,12 @@ class ExemptSourceNormalizationTests(SimpleTestCase):
             discount=Decimal("0.00"),
             other_charges=Decimal("0.00"),
             round_off=Decimal("0.00"),
+            original_period="",
+            posting_period="",
         )
         batch = SimpleNamespace(
             gst_return_type="GSTR2B",
-            invoices=_FakeInvoiceQuery([row]),
+            invoices=_FakeInvoiceQuery([row]), uploaded_by_id=None,
             source_parties={GSTIN: {"party_name": "ABC", "trade_name": "ABC", "state": "Tamil Nadu"}},
             company_details={},
         )

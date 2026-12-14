@@ -512,10 +512,11 @@ def verify_voucher(client, company, voucher, expected_master_id=None):
             "query_back_diagnostics": query_back_diagnostics}
 
 
-def verify_against_read(client, company, voucher, read):
+def verify_against_read(client, company, voucher, read, requery=None):
     """Verify ``voucher`` against a company read this run already made, with the same field comparison as verify_voucher.
 
-    Only a full match is accepted from the held read; anything else is decided by a fresh verify_voucher query."""
+    Only a full match is accepted from the held read; anything else is decided by a fresh verify_voucher query
+    (``requery``, when given, is the verify_voucher to use for it)."""
     match = find_voucher(read.get("vouchers") or [], voucher) if read.get("query_valid") else None
     if match:
         match = {**match, "ledger_entries": match.get("ledger_entries") or match.get("taxable_allocations") or []}
@@ -526,7 +527,7 @@ def verify_against_read(client, company, voucher, read):
                     "voucher_number": match["voucher_number"], "source_reference": match["reference"],
                     "guid": match["guid"], "master_id": match["master_id"], "alter_id": match["alter_id"],
                     **details, "reason": "Voucher confirmed by this run's Tally read", "source": read.get("source", "")}
-    return verify_voucher(client, company, voucher)
+    return (requery or verify_voucher)(client, company, voucher)
 
 
 def verify_voucher_with_retry(client, company, voucher, expected_master_id=None,

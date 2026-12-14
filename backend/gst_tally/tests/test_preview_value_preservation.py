@@ -22,6 +22,7 @@ def stream(name, content):
 class PreviewColumnMappingTests(TestCase):
     EXPECTED_COLUMNS = [
         ("invoice_date", "Invoice Date"),
+        ("voucher_date", "Voucher Date"),
         ("customer_gstin", "Customer GSTIN"),
         ("invoice_no", "Invoice No"),
         ("taxable_value", "Taxable Value"),
@@ -36,11 +37,11 @@ class PreviewColumnMappingTests(TestCase):
         ("invoice_type", "Invoice Type"),
     ]
 
-    def test_gstr1_gstr2a_gstr2b_share_the_same_13_column_canonical_order(self):
+    def test_gstr1_gstr2a_gstr2b_share_the_same_14_column_canonical_order(self):
         for return_type in ("GSTR1", "GSTR2A", "GSTR2B"):
             columns = [(key, label) for key, label, _ in PREVIEW_COLUMNS[return_type]]
             self.assertEqual(columns, self.EXPECTED_COLUMNS)
-            self.assertEqual(len(columns), 13)
+            self.assertEqual(len(columns), 14)
 
     def test_cess_immediately_follows_igst_for_every_return_type(self):
         for return_type in ("GSTR1", "GSTR2A", "GSTR2B"):

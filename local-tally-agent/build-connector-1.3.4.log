@@ -1,0 +1,178 @@
+Requirement already satisfied: pyinstaller<7,>=6.10 in .\.devbuild-venv\Lib\site-packages (from -r E:\gstr\local-tally-agent\requirements-build.txt (line 1)) (6.22.3)
+Requirement already satisfied: cryptography<47,>=43 in .\.devbuild-venv\Lib\site-packages (from -r E:\gstr\local-tally-agent\requirements-build.txt (line 2)) (46.0.7)
+Requirement already satisfied: altgraph in .\.devbuild-venv\Lib\site-packages (from pyinstaller<7,>=6.10->-r E:\gstr\local-tally-agent\requirements-build.txt (line 1)) (0.17.5)
+Requirement already satisfied: packaging>=22.0 in .\.devbuild-venv\Lib\site-packages (from pyinstaller<7,>=6.10->-r E:\gstr\local-tally-agent\requirements-build.txt (line 1)) (26.4)
+Requirement already satisfied: pefile>=2022.5.30 in .\.devbuild-venv\Lib\site-packages (from pyinstaller<7,>=6.10->-r E:\gstr\local-tally-agent\requirements-build.txt (line 1)) (2024.8.26)
+Requirement already satisfied: pyinstaller-hooks-contrib>=2026.7 in .\.devbuild-venv\Lib\site-packages (from pyinstaller<7,>=6.10->-r E:\gstr\local-tally-agent\requirements-build.txt (line 1)) (2026.10)
+Requirement already satisfied: pywin32-ctypes>=0.2.1 in .\.devbuild-venv\Lib\site-packages (from pyinstaller<7,>=6.10->-r E:\gstr\local-tally-agent\requirements-build.txt (line 1)) (0.2.3)
+Requirement already satisfied: setuptools>=42.0.0 in .\.devbuild-venv\Lib\site-packages (from pyinstaller<7,>=6.10->-r E:\gstr\local-tally-agent\requirements-build.txt (line 1)) (84.2.1)
+Requirement already satisfied: cffi>=2.0.0 in .\.devbuild-venv\Lib\site-packages (from cryptography<47,>=43->-r E:\gstr\local-tally-agent\requirements-build.txt (line 2)) (2.1.1)
+Requirement already satisfied: pycparser in .\.devbuild-venv\Lib\site-packages (from cffi>=2.0.0->cryptography<47,>=43->-r E:\gstr\local-tally-agent\requirements-build.txt (line 2)) (3.12)
+
+[notice] A new release of pip is available: 26.0.1 -> 26.3.1
+[notice] To update, run: E:\gstr\local-tally-agent\.devbuild-venv\Scripts\python.exe -m pip install --upgrade pip
+669 INFO: PyInstaller: 6.22.3, contrib hooks: 2026.10
+670 INFO: Python: 3.13.13
+768 INFO: Platform: Windows-11-10.0.26300-SP0
+768 INFO: Python environment: E:\gstr\local-tally-agent\.devbuild-venv
+769 INFO: wrote E:\gstr\local-tally-agent\GSTR2TallyConnector.spec
+781 INFO: Removing temporary files and cleaning cache in C:\Users\Intel\AppData\Local\pyinstaller
+787 INFO: Module search paths (PYTHONPATH):
+['E:\\gstr\\local-tally-agent',
+ 'C:\\Users\\Intel\\AppData\\Local\\Programs\\Python\\Python313\\python313.zip',
+ 'C:\\Users\\Intel\\AppData\\Local\\Programs\\Python\\Python313\\DLLs',
+ 'C:\\Users\\Intel\\AppData\\Local\\Programs\\Python\\Python313\\Lib',
+ 'C:\\Users\\Intel\\AppData\\Local\\Programs\\Python\\Python313',
+ 'E:\\gstr\\local-tally-agent\\.devbuild-venv',
+ 'E:\\gstr\\local-tally-agent\\.devbuild-venv\\Lib\\site-packages',
+ 'E:\\gstr\\local-tally-agent',
+ 'E:\\gstr\\backend']
+2558 INFO: checking Analysis
+2558 INFO: Building Analysis because Analysis-00.toc is non existent
+2558 INFO: Looking for Python shared library...
+2558 INFO: Using Python shared library: C:\Users\Intel\AppData\Local\Programs\Python\Python313\python313.dll
+2558 INFO: Running Analysis Analysis-00.toc
+2558 INFO: Target bytecode optimization level: 0
+2558 INFO: Initializing module dependency graph...
+2577 INFO: Initializing module graph hook caches...
+2679 INFO: Analyzing modules for base_library.zip ...
+10499 INFO: Processing standard module hook 'hook-encodings.py' from 'E:\\gstr\\local-tally-agent\\.devbuild-venv\\Lib\\site-packages\\PyInstaller\\hooks'
+13158 INFO: Processing standard module hook 'hook-math.py' from 'E:\\gstr\\local-tally-agent\\.devbuild-venv\\Lib\\site-packages\\PyInstaller\\hooks'
+22064 INFO: Processing standard module hook 'hook-pickle.py' from 'E:\\gstr\\local-tally-agent\\.devbuild-venv\\Lib\\site-packages\\PyInstaller\\hooks'
+27709 INFO: Processing standard module hook 'hook-heapq.py' from 'E:\\gstr\\local-tally-agent\\.devbuild-venv\\Lib\\site-packages\\PyInstaller\\hooks'
+31891 INFO: Caching module dependency graph...
+31996 INFO: Analyzing E:\gstr\local-tally-agent\tally_local_agent.py
+34154 INFO: Processing standard module hook 'hook-platform.py' from 'E:\\gstr\\local-tally-agent\\.devbuild-venv\\Lib\\site-packages\\PyInstaller\\hooks'
+34435 INFO: Processing standard module hook 'hook-sysconfig.py' from 'E:\\gstr\\local-tally-agent\\.devbuild-venv\\Lib\\site-packages\\PyInstaller\\hooks'
+34521 INFO: Processing standard module hook 'hook-_ctypes.py' from 'E:\\gstr\\local-tally-agent\\.devbuild-venv\\Lib\\site-packages\\PyInstaller\\hooks'
+35667 INFO: Processing standard module hook 'hook-xml.py' from 'E:\\gstr\\local-tally-agent\\.devbuild-venv\\Lib\\site-packages\\PyInstaller\\hooks'
+35969 INFO: Processing standard module hook 'hook-xml.etree.cElementTree.py' from 'E:\\gstr\\local-tally-agent\\.devbuild-venv\\Lib\\site-packages\\PyInstaller\\hooks'
+36256 INFO: Processing module hooks (post-graph stage)...
+36692 INFO: Performing binary vs. data reclassification (1 entries)
+36696 INFO: Looking for ctypes DLLs
+36748 INFO: Analyzing run-time hooks ...
+36751 INFO: Including run-time hook 'pyi_rth_inspect.py' from 'E:\\gstr\\local-tally-agent\\.devbuild-venv\\Lib\\site-packages\\PyInstaller\\hooks\\rthooks'
+36861 INFO: Creating base_library.zip...
+36994 INFO: Looking for dynamic libraries
+38816 INFO: Extra DLL search directories (AddDllDirectory): []
+38816 INFO: Extra DLL search directories (PATH): []
+40050 INFO: Warnings written to E:\gstr\local-tally-agent\build\GSTR2TallyConnector\warn-GSTR2TallyConnector.txt
+40101 INFO: Graph cross-reference written to E:\gstr\local-tally-agent\build\GSTR2TallyConnector\xref-GSTR2TallyConnector.html
+40147 INFO: checking PYZ
+40148 INFO: Building PYZ because PYZ-00.toc is non existent
+40148 INFO: Building PYZ (ZlibArchive) E:\gstr\local-tally-agent\build\GSTR2TallyConnector\PYZ-00.pyz
+40768 INFO: Building PYZ (ZlibArchive) E:\gstr\local-tally-agent\build\GSTR2TallyConnector\PYZ-00.pyz completed successfully.
+40804 INFO: checking PKG
+40805 INFO: Building PKG because PKG-00.toc is non existent
+40805 INFO: Building PKG (CArchive) GSTR2TallyConnector.pkg
+40917 INFO: Building PKG (CArchive) GSTR2TallyConnector.pkg completed successfully.
+40919 INFO: Bootloader E:\gstr\local-tally-agent\.devbuild-venv\Lib\site-packages\PyInstaller\bootloader\Windows-64bit-intel\runw.exe
+40919 INFO: checking EXE
+40919 INFO: Building EXE because EXE-00.toc is non existent
+40919 INFO: Building EXE from EXE-00.toc
+40919 INFO: Copying bootloader EXE to E:\gstr\local-tally-agent\build\GSTR2TallyConnector\GSTR2TallyConnector.exe
+40929 INFO: Copying icon to EXE
+40937 INFO: Copying 0 resources to EXE
+40937 INFO: Embedding manifest in EXE
+40946 INFO: Appending PKG archive to EXE
+40949 INFO: Fixing EXE headers
+41122 INFO: Building EXE from EXE-00.toc completed successfully.
+41124 INFO: checking COLLECT
+41125 INFO: Building COLLECT because COLLECT-00.toc is non existent
+41126 INFO: Building COLLECT COLLECT-00.toc
+41221 INFO: Building COLLECT COLLECT-00.toc completed successfully.
+41226 INFO: Build complete! The results are available in: E:\gstr\local-tally-agent\dist
+Inno Setup 6 Command-Line Compiler
+Copyright (C) 1997-2026 Jordan Russell. All rights reserved.
+Portions Copyright (C) 2000-2026 Martijn Laan. All rights reserved.
+Portions Copyright (C) 2001-2004 Alex Yackimoff. All rights reserved.
+https://www.innosetup.com
+
+Compiler engine version: Inno Setup 6.7.3
+Non-commercial use only
+
+Preprocessing
+   Reading file: C:\Users\Intel\AppData\Local\Programs\Inno Setup 6\ISPPBuiltins.iss
+Parsing [Setup] section, line 13
+Parsing [Setup] section, line 14
+Parsing [Setup] section, line 15
+Parsing [Setup] section, line 16
+Parsing [Setup] section, line 18
+Parsing [Setup] section, line 19
+Parsing [Setup] section, line 20
+Parsing [Setup] section, line 21
+Parsing [Setup] section, line 22
+Parsing [Setup] section, line 23
+Parsing [Setup] section, line 24
+Parsing [Setup] section, line 25
+Parsing [Setup] section, line 26
+Parsing [Setup] section, line 27
+Parsing [Setup] section, line 28
+Parsing [Setup] section, line 29
+Parsing [Setup] section, line 30
+Parsing [Setup] section, line 31
+Parsing [Setup] section, line 32
+Parsing [Setup] section, line 33
+Parsing [Setup] section, line 34
+Parsing [Setup] section, line 35
+Parsing [Setup] section, line 36
+Reading file (WizardImageFile)
+Reading file (WizardSmallImageFile)
+Preparing Setup program executable
+   Verification successful
+   Updating icons (Setup.e32)
+   Updating version info (Setup.e32)
+Determining language code pages
+   Reading file: C:\Users\Intel\AppData\Local\Programs\Inno Setup 6\Default.isl
+   Messages in script file
+Reading default messages from Default.isl
+Parsing [LangOptions], [Messages], and [CustomMessages] sections
+   Reading file: C:\Users\Intel\AppData\Local\Programs\Inno Setup 6\Default.isl
+   Messages in script file
+Reading [Code] section
+Parsing [Icons] section, line 55
+Parsing [Icons] section, line 56
+Parsing [Icons] section, line 57
+Parsing [Icons] section, line 58
+Parsing [Registry] section, line 44
+Parsing [Registry] section, line 47
+Parsing [Registry] section, line 48
+Parsing [Registry] section, line 49
+Parsing [Run] section, line 63
+Parsing [Files] section, line 39
+Parsing [Files] section, line 40
+Compiling [Code] section
+Creating setup files
+   Verification successful
+   Updating icons (Setup.exe)
+   Compressing: E:\gstr\local-tally-agent\dist\GSTR2TallyConnector\GSTR2TallyConnector.exe
+   Compressing: E:\gstr\local-tally-agent\dist\GSTR2TallyConnector\_internal\base_library.zip
+   Compressing: E:\gstr\local-tally-agent\dist\GSTR2TallyConnector\_internal\libcrypto-3.dll
+   Compressing: E:\gstr\local-tally-agent\dist\GSTR2TallyConnector\_internal\libffi-8.dll
+   Compressing: E:\gstr\local-tally-agent\dist\GSTR2TallyConnector\_internal\libssl-3.dll
+   Compressing: E:\gstr\local-tally-agent\dist\GSTR2TallyConnector\_internal\pyexpat.pyd
+   Compressing: E:\gstr\local-tally-agent\dist\GSTR2TallyConnector\_internal\python313.dll
+   Compressing: E:\gstr\local-tally-agent\dist\GSTR2TallyConnector\_internal\select.pyd
+   Compressing: E:\gstr\local-tally-agent\dist\GSTR2TallyConnector\_internal\unicodedata.pyd
+   Compressing: E:\gstr\local-tally-agent\dist\GSTR2TallyConnector\_internal\VCRUNTIME140.dll
+   Compressing: E:\gstr\local-tally-agent\dist\GSTR2TallyConnector\_internal\VCRUNTIME140_1.dll
+   Compressing: E:\gstr\local-tally-agent\dist\GSTR2TallyConnector\_internal\_bz2.pyd
+   Compressing: E:\gstr\local-tally-agent\dist\GSTR2TallyConnector\_internal\_ctypes.pyd
+   Compressing: E:\gstr\local-tally-agent\dist\GSTR2TallyConnector\_internal\_decimal.pyd
+   Compressing: E:\gstr\local-tally-agent\dist\GSTR2TallyConnector\_internal\_elementtree.pyd
+   Compressing: E:\gstr\local-tally-agent\dist\GSTR2TallyConnector\_internal\_hashlib.pyd
+   Compressing: E:\gstr\local-tally-agent\dist\GSTR2TallyConnector\_internal\_lzma.pyd
+   Compressing: E:\gstr\local-tally-agent\dist\GSTR2TallyConnector\_internal\_queue.pyd
+   Compressing: E:\gstr\local-tally-agent\dist\GSTR2TallyConnector\_internal\_socket.pyd
+   Compressing: E:\gstr\local-tally-agent\dist\GSTR2TallyConnector\_internal\_ssl.pyd
+   Compressing: E:\gstr\local-tally-agent\dist\GSTR2TallyConnector\_internal\_uuid.pyd
+   Compressing: E:\gstr\local-tally-agent\dist\GSTR2TallyConnector\_internal\_wmi.pyd
+   Compressing: E:\gstr\local-tally-agent\release.json
+   Compressing Setup program executable
+   Updating version info (Setup.exe)
+   Updating manifest (Setup.exe)
+
+
+Successful compile (10.203 sec). Resulting Setup program filename is:
+E:\gstr\local-tally-agent\release\GSTR2Tally_Connector_Setup.exe
+Genuine installer created: E:\gstr\local-tally-agent\release\GSTR2Tally_Connector_Setup.exe (8617312 bytes)

@@ -93,7 +93,7 @@ class SourceFileDecodingTests(TestCase):
         preview = preview_file(stream("gstr2a.csv", csv_bytes(b"\xef\xbb\xbf")), "GSTR2A")
 
         self.assertEqual(preview["file_type"], "CSV")
-        self.assertEqual(preview["columns"][1]["label"], "Customer GSTIN")
+        self.assertEqual(preview["columns"][2]["label"], "Customer GSTIN")
         assert_no_garbled(self, preview)
 
         rows, _ = canonical_invoice.parse_csv(stream("gstr2a.csv", csv_bytes(b"\xef\xbb\xbf")), "GSTR2A")
@@ -135,5 +135,9 @@ class SourceFileDecodingTests(TestCase):
         self.assertEqual(response.status_code, 201)
         self.assertEqual(response["Content-Type"], "application/json; charset=utf-8")
         self.assertEqual(response.data["file_type"], "CSV")
-        self.assertEqual(response.data["invoices"][0]["customer_gstin"], SUPPLIER_GSTIN)
+        # The import response no longer embeds invoices (the preview is
+        # paginated); check what was actually stored instead.
+        from gst_tally.models import GSTInvoice
+        stored = GSTInvoice.objects.filter(import_batch_id=response.data["id"]).first()
+        self.assertEqual(stored.customer_gstin, SUPPLIER_GSTIN)
         assert_no_garbled(self, response.data)

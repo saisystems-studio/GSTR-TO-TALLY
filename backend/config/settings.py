@@ -210,3 +210,10 @@ NEXUS_UNIVERSAL_CLIENT_SECRET = env("NEXUS_UNIVERSAL_CLIENT_SECRET", "")  # back
 # Single-path registration routing: LEGACY (default, production) or UNIVERSAL (controlled test only). Never both.
 NEXUS_INTEGRATION_MODE = env("NEXUS_INTEGRATION_MODE", "LEGACY").strip().upper()
 NEXUS_UNIVERSAL_TIMEOUT =int(env("NEXUS_UNIVERSAL_TIMEOUT", "15"))
+# Automatic client-secret sync (nexus_universal/credential_sync.py). Nexus pushes each rotated secret, signed + encrypted with this
+# long-lived shared key (>= 32 chars, same value as the Nexus side). Empty = push endpoint disabled; .env CLIENT_ID/SECRET stay the fallback.
+NEXUS_CREDENTIAL_SYNC_KEY = env("NEXUS_CREDENTIAL_SYNC_KEY", "")
+NEXUS_CREDENTIAL_ENCRYPTION_KEY = env("NEXUS_CREDENTIAL_ENCRYPTION_KEY", "")  # Fernet key for the stored secret; empty = derived from SECRET_KEY
+NEXUS_CREDENTIAL_CACHE_SECONDS = int(env("NEXUS_CREDENTIAL_CACHE_SECONDS", "5"))  # in-process cache; other workers see a push within this
+NEXUS_CREDENTIAL_GRACE_SECONDS = int(env("NEXUS_CREDENTIAL_GRACE_SECONDS", "600"))  # previous secret kept as fallback after a rotation
+NEXUS_CREDENTIAL_SYNC_SKEW_SECONDS = int(env("NEXUS_CREDENTIAL_SYNC_SKEW_SECONDS", "300"))

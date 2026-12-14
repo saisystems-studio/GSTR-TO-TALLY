@@ -7,7 +7,7 @@ import * as nexus from '../services/nexusApi.js'
 import { registrationOutcome } from '../utils/registrationOutcome.js'
 import ConfirmDialog from '../components/common/ConfirmDialog.jsx'
 import ConnectorDownload from '../components/common/ConnectorDownload.jsx'
-import { classifyLocalHealth } from '../utils/connectorHealth.js'
+import { classifyLocalHealth, connectorServesOtherBackend } from '../utils/connectorHealth.js'
 import { relinkConnector } from '../utils/connectorLink.js'
 import { LOCAL_NETWORK_HELP, localNetworkPermission, probeTimeout } from '../utils/localNetwork.js'
 import '../styles/gst-tally.css'
@@ -95,10 +95,12 @@ async function detectWithHealth(health, blocked = false) {
   }
   if (result.detected) return result
   // Already paired on this PC (earlier account, reinstall, other browser): it proves it is here so its Tally serial can be shown.
-  if (health?.paired && !presenceTried) {
+  // A Connector paired with another GSTR2Tally server cannot prove itself to this one; that is reported below, never as "reinstall".
+  const env = { origin: window.location.origin, backendOrigin: import.meta.env.VITE_BACKEND_ORIGIN || '' }
+  if (health?.paired && !presenceTried && !connectorServesOtherBackend(health, env)) {
     presenceTried = true
     try {
-      await relinkConnector(nexus.connectorPresence, CONNECTOR_HEALTH_URL)
+      await relinkConnector(nexus.connectorPresence, CONNECTOR_HEALTH_URL, fetch, env)
       result = await nexus.detectTallySerial()
       if (result.detected) return result
     } catch (error) {
@@ -117,7 +119,7 @@ async function detectWithHealth(health, blocked = false) {
     return { ...result, code: 'connector_offline', message: 'Connector Offline: nothing is listening on this PC. Start the GSTR2Tally Connector (or install it) and retry.' }
   }
   // Health succeeded: never report the Connector as not running. Use what it actually read from TallyPrime.
-  const classified = classifyLocalHealth(health, { origin: window.location.origin, backendOrigin: import.meta.env.VITE_BACKEND_ORIGIN || '' })
+  const classified = classifyLocalHealth(health, env)
   if (classified) return classified
   if (pairFailure) return { ...result, code: 'pairing_failed', message: `Connector Pairing: ${pairFailure} Click Retry, or restart the Connector.` }
   return { ...result, code: 'connector_waiting', message: 'The Connector is running. Waiting for it to read TallyPrime…' }
@@ -480,8 +482,9 @@ export default function Login({ onLogin, notice }) {
               <StatusRow testId="tally-status" {...tallyView(tally, connector)} />
               <div className="gx-actions">
                 {!tally.detected && <button type="button" className="gx-secondary" onClick={retryDetection} disabled={cooldown > 0 || tally.checking}>{cooldown > 0 ? `Retry in ${cooldown}s` : 'Retry'}</button>}
-                {/* Web only: the desktop build already contains the Connector and renders nothing here. */}
-                <ConnectorDownload onClick={() => setInstallStarted(true)} />
+                {/* Web only: the desktop build already contains the Connector and renders nothing here. Offered only while no
+                    Connector answers on this PC: an installed one is reused, never reinstalled. */}
+                {!tally.connector_running && <ConnectorDownload onClick={() => setInstallStarted(true)} />}
               </div>
               {!tally.detected && !tally.connector_verified && installStarted && <p className="serial-install-hint">Run the installer, then keep this page open — it will detect TallyPrime automatically.</p>}
             </div>}
