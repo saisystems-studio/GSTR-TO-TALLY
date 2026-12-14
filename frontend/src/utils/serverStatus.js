@@ -15,7 +15,12 @@ function subscribe(listener) {
   let seen = localState()
   const stopLocal = connectorMonitor.subscribe(() => {
     const next = localState()
-    if (next !== seen) { seen = next; serverStatusMonitor.refresh({ fast: true }) }
+    if (next !== seen) {
+      seen = next
+      serverStatusMonitor.refresh({ fast: true })
+      // The Connector tells the server within about a second of the change; ask again shortly after so the page follows.
+      for (const wait of [1200, 3000]) setTimeout(() => serverStatusMonitor.refresh(), wait)
+    }
   })
   return () => { stopLocal(); stop() }
 }

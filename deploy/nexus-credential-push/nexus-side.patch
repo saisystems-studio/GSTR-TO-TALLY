@@ -1,0 +1,32 @@
+diff -ru a/backend/apps/integrations/admin_views.py b/backend/apps/integrations/admin_views.py
+--- a/backend/apps/integrations/admin_views.py	2026-12-15 04:17:20.219449400 +0530
++++ b/backend/apps/integrations/admin_views.py	2026-12-15 04:17:33.255577700 +0530
+@@ -239,7 +239,10 @@
+         project = self.project(code)
+         cred, secret = s.issue_credential(project)
+         s.audit(project, "credentials.rotated", project.code, actor=self.actor())
+-        return Response({"credentials": {"client_id": cred.client_id, "api_secret": secret, "shown_once": True}, "note": "The previous secret stopped working immediately."})
++        from .credential_push import push_rotated
++        sync = push_rotated(project, cred.client_id, secret, actor=self.actor())  # after the commit above; never raises, never echoes the secret
++        return Response({"credentials": {"client_id": cred.client_id, "api_secret": secret, "shown_once": True}, "sync": sync,
++                         "note": "The previous secret stopped working immediately." + (" The project backend already received the new one." if sync["pushed"] else "")})
+ 
+ 
+ class TestConnectionView(AdminView):
+diff -ru a/backend/apps/integrations/services.py b/backend/apps/integrations/services.py
+--- a/backend/apps/integrations/services.py	2026-12-15 04:17:20.432810700 +0530
++++ b/backend/apps/integrations/services.py	2026-12-15 04:17:33.252600000 +0530
+@@ -136,8 +136,11 @@
+         cred.secret_hash, cred.secret_hint = _sha(secret), secret[-4:]
+         cred.save(update_fields=["secret_hash", "secret_hint"])
+         audit(cred.project, "credentials.handoff_redeemed", cred.client_id, ip=ip)  # never the secret or the token
+-    return {"project_code": cred.project.code, "project_name": cred.project.name, "client_id": cred.client_id, "api_secret": secret,
+-            "note": "Shown once. Store it in your backend's secret store. The previous secret no longer works."}
++    from .credential_push import push_rotated
++    sync = push_rotated(cred.project, cred.client_id, secret)  # project backends with a configured receiver get it automatically
++    return {"project_code": cred.project.code, "project_name": cred.project.name, "client_id": cred.client_id, "api_secret": secret, "sync": sync,
++            "note": "Shown once. " + ("Your backend has already received it automatically." if sync["pushed"] else
++                                      "Store it in your backend's secret store.") + " The previous secret no longer works."}
+ 
+ 
+ def authenticate_client(client_id, secret):

@@ -44,7 +44,7 @@ class SandboxCredentialLifecycleTests(TestCase):
             error = GSTLookupAuthenticationError("Token expired")
             error.http_status = 401
             raise error
-        return {"data": {"gstin": GSTIN, "lgnm": "Example Trader", "sts": "Active"}}
+        return {"data": {"gstin": (body or {}).get("gstin") or GSTIN, "lgnm": "Example Trader", "sts": "Active"}}
 
     def request(self, method, data=None, user=None):
         request = getattr(self.factory, method)("/api/superadmin/sandbox-configuration/", data or {}, format="json")

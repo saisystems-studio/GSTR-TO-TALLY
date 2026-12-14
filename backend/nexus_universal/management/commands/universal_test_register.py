@@ -23,10 +23,12 @@ class Command(BaseCommand):
     def handle(self, *a, **o):
         logging.getLogger("nexus_universal").addHandler(logging.StreamHandler(self.stdout))
         logging.getLogger("nexus_universal").setLevel(logging.INFO)
-        missing = [n for n in ("ENABLED", "CLIENT_ID", "CLIENT_SECRET", "PROJECT_CODE") if not getattr(settings, f"NEXUS_UNIVERSAL_{n}")]
+        from nexus_universal import credentials
+        creds = credentials.current()
+        missing = [n for n in ("ENABLED", "PROJECT_CODE") if not getattr(settings, f"NEXUS_UNIVERSAL_{n}")] + ([] if creds else ["CLIENT_ID/CLIENT_SECRET"])
         body = {"external_customer_id": o["external_id"], "customer_name": o["name"], "email": o["email"], "contact_number": o["phone"]}
         self.stdout.write(f"URL: {settings.NEXUS_UNIVERSAL_BASE_URL}customers/register\nproject: {settings.NEXUS_UNIVERSAL_PROJECT_CODE or '(unset)'}\n"
-                          f"client_id: {'set' if settings.NEXUS_UNIVERSAL_CLIENT_ID else 'UNSET'}  secret: {'set' if settings.NEXUS_UNIVERSAL_CLIENT_SECRET else 'UNSET'}\n"
+                          f"client_id: {creds.client_id if creds else 'UNSET'}  secret: {(creds.hint + ' (' + creds.source + ')') if creds else 'UNSET'}\n"
                           f"body: {json.dumps(body)}")
         if missing:
             raise CommandError(f"Missing/disabled settings: {', '.join(missing)}")

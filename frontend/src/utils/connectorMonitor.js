@@ -17,13 +17,16 @@ const connectorHealthy = health => health.paired !== false && health.tally?.reac
 // Checks happen on events (first subscriber, refresh() before an action or retry, window focus, tab visible again);
 // the timer is the fallback. `keepLast` keeps the previous answer when a check fails instead of reporting "gone".
 // `eventsOnly`: no timer while something is wrong; only the healthy heartbeat (30 s, then 60 s) runs by itself.
-export function createMonitor({ probe, healthy = connectorHealthy, keepLast = false, resetOnIdle = false, eventsOnly = false, setTimer = (f, ms) => setTimeout(f, ms),
+// `quick(value)`: a delay (ms) to re-check sooner than usual while that answer is expected to change soon, else null.
+export function createMonitor({ probe, healthy = connectorHealthy, keepLast = false, resetOnIdle = false, eventsOnly = false, quick = () => null, setTimer = (f, ms) => setTimeout(f, ms),
   clearTimer = id => clearTimeout(id), hidden = () => globalThis.document?.hidden === true, now = () => Date.now() } = {}) {
   let value = null, misses = 0, tries = 0, hits = 0, timer = null, inFlight = null, checkedAt = -Infinity
   const listeners = new Set()
   const schedule = () => {
     clearTimer(timer); timer = null
     const confirming = !keepLast && misses === 1 && value !== null   // a single missed heartbeat is still checked once more
+    const soon = value ? quick(value) : null
+    if (soon && listeners.size && !hidden()) { timer = setTimer(() => refresh(), soon); return }
     if (eventsOnly && !hits && !confirming) return
     if (listeners.size && !hidden()) timer = setTimer(() => refresh(), hits ? steadyDelay(hits) : retryDelay(tries))
   }
@@ -80,7 +83,11 @@ async function probeHealth() {
   } catch { return null } finally { clearTimeout(timer) }
 }
 
-export const connectorMonitor = watchPage(createMonitor({ probe: probeHealth, eventsOnly: true }))
+// The Connector is running and paired but TallyPrime is closed: ask it every second (loopback, answered by the Connector,
+// so nothing is logged as refused) so that opening TallyPrime shows as connected within about a second.
+export const TALLY_WAIT_MS = 1000
+export const waitingForTally = health => health?.running !== false && health?.paired === true && health?.tally?.reachable === false ? TALLY_WAIT_MS : null
+export const connectorMonitor = watchPage(createMonitor({ probe: probeHealth, eventsOnly: true, quick: waitingForTally }))
 const refreshNow = () => connectorMonitor.refresh({ fast: true })
 const noSubscription = () => () => {}
 

@@ -45,6 +45,8 @@ import { finalImportToast } from '../utils/importOutcome'
 import { licenseFailureUi } from '../utils/licenseSecurityUi'
 import { getProcessingStage, getProcessingVisualMode, PROCESSING_READY_COMPLETE_MS } from '../utils/processingAnimation'
 import { relinkConnector, switchConnectorAccount } from '../utils/connectorLink'
+import ConnectorDownload from '../components/common/ConnectorDownload.jsx'
+const RELINK_TRANSIENT = new Set(['CONNECTOR_LINK_PENDING', 'CONNECTOR_PAIRING', 'CONNECTOR_OFFLINE'])
 import { diagnoseConnector } from '../utils/connectorDiagnosis'
 import { checkConnectorNow, serverStatusMonitor, useServerStatus } from '../utils/serverStatus'
 import { CONNECTOR_HEALTH_URL, FOCUS_GAP_MS, connectorMonitor, startConnector, useConnectorHealth } from '../utils/connectorMonitor'
@@ -1015,13 +1017,19 @@ function TallyConnectionIndicator({ status }) {
   // per page load; afterwards only by the Retry button.
   const [link, setLink] = useState(null)
   const linkTried = useRef(false)
-  const relink = useCallback(async () => {
+  const linkRetries = useRef(0)
+  const relink = useCallback(async ({ auto = false } = {}) => {
+    if (!auto) linkRetries.current = 0
     setLink({ busy: true })
     try {
       await relinkConnector(connectorRelink, CONNECTOR_HEALTH_URL)
       setLink(null)
       checkConnectorNow()
-    } catch (error) { setLink({ error: error?.message || 'The Connector could not be reconnected.', code: error?.code, ticket: error?.switch_ticket ? error : null }) }
+    } catch (error) {
+      setLink({ error: error?.message || 'The Connector could not be reconnected.', code: error?.code, ticket: error?.switch_ticket ? error : null })
+      // The installed Connector is busy starting or re-pairing: ask it again by itself, a few times, before waiting for Retry.
+      if (RELINK_TRANSIENT.has(error?.code) && linkRetries.current < 10) { linkRetries.current += 1; window.setTimeout(() => relink({ auto: true }), 2000) }
+    }
   }, [])
   useEffect(() => {
     if (health?.paired !== true || !status || pairingSaved || linkTried.current) return
@@ -1065,14 +1073,15 @@ function TallyConnectionIndicator({ status }) {
       <div className="modal tally-connect-modal" role="dialog" aria-modal="true" aria-label="Tally Connection">
         <div className="modal-head"><h2>Tally Connection</h2><button type="button" onClick={() => setOpen(false)} aria-label="Close">×</button></div>
         {link?.error && !connected && <section className="connector-required-card" role="alert">
-          <strong>{link.code === 'CONNECTOR_OTHER_ACCOUNT' ? 'Connector Paired With Another Account' : 'Reconnect This Browser'}</strong>
+          <strong>{link.code === 'CONNECTOR_OTHER_ACCOUNT' ? 'Connector Paired With Another Account' : link.code === 'CONNECTOR_OTHER_BACKEND' ? 'Connector Paired With Another GSTR2Tally Server' : link.code === 'CONNECTOR_UPDATE_REQUIRED' ? 'Connector Update Required' : 'Reconnect This Browser'}</strong>
           <p>{link.error}</p>
           {link.ticket && <button type="button" className="connector-download-button" onClick={switchAccount}>Switch This PC to My Account</button>}
-          {!import.meta.env.VITE_BACKEND_ORIGIN && link.code === 'CONNECTOR_UPDATE_REQUIRED' && status?.connector_known === false && <a className="connector-download-button" href={status?.download_url || '/gstr2tally/downloads/GSTR2TallyConnectorSetup.exe'} download>Download Connector</a>}
-          <button type="button" className="connector-download-button" onClick={relink}>Retry</button>
+          {/* Only a Connector too old to reconnect is replaced; a current installed one is always reused. */}
+          {link.code === 'CONNECTOR_UPDATE_REQUIRED' && <ConnectorDownload />}
+          <button type="button" className="connector-download-button" onClick={() => relink()}>Retry</button>
         </section>}
         <ConnectorStatusPanel view={view} health={health} licenseBlocked={licenseBlocked} hint={hint}
-          pairBusy={pairBusy} pairError={pairError} onPair={pair} onReconnect={relink} onRetry={refresh} />
+          pairBusy={pairBusy} pairError={pairError} onPair={pair} onReconnect={() => relink()} onRetry={refresh} />
       </div>
     </div>, document.body)}
   </>

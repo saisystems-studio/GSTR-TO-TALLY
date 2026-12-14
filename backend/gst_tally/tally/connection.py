@@ -4,6 +4,7 @@ import logging
 import subprocess
 from django.conf import settings
 from .client import TallyClient, TallyConnectionError, endpoint, tcp_probe
+from .debug_trace import trace
 from .json_company_reader import get_tally_company_gst_registration, read_current_company_via_json
 from .read_requests import MASTER_QUERY_TYPES, build_company_query_xml, build_ledger_query_xml
 from .read_parsers import parse_company_query_response, parse_master_query_response
@@ -84,10 +85,10 @@ def read_current_company_via_xml(client):
     explicitly and the JSON adapter can return the same normalized shape."""
     raw = client.post(COMPANY_REQUEST)
     text = raw.decode("utf-8", "replace") if isinstance(raw, bytes) else str(raw or "")
-    print("=== TALLY XML COMPANY REQUEST ===")
-    print(COMPANY_REQUEST.decode("utf-8", "replace"))
-    print("=== TALLY XML COMPANY RESPONSE ===")
-    print(text)
+    trace("=== TALLY XML COMPANY REQUEST ===")
+    trace(COMPANY_REQUEST.decode("utf-8", "replace"))
+    trace("=== TALLY XML COMPANY RESPONSE ===")
+    trace(text)
     company = _company_from_response(raw)
     name, state, gstin = company["name"], company["state"], company["gstin"]
     if name and (not gstin or not state):
@@ -125,25 +126,25 @@ def detect_tally_version_and_probe_json(client):
     configured version is a hint for *eligibility to try* JSON, never proof
     that JSON actually works (see json_capability_confirmed in the caller).
     """
-    print("=== JSON CAPABILITY REQUEST ===")
-    print({"subtype": "Company", "id": "", "svExportFormat": "jsonex"})
+    trace("=== JSON CAPABILITY REQUEST ===")
+    trace({"subtype": "Company", "id": "", "svExportFormat": "jsonex"})
     snapshot, http_reached = None, False
     try:
         snapshot = read_current_company_via_json(client)
         http_reached = True
     except TallyConnectionError as exc:
-        print("=== JSON COMPANY READ ERROR ===")
-        print({"type": type(exc).__name__, "message": str(exc), "http_status": None, "raw_body": ""})
+        trace("=== JSON COMPANY READ ERROR ===")
+        trace({"type": type(exc).__name__, "message": str(exc), "http_status": None, "raw_body": ""})
         logger.info("Tally JSON probe failed at the transport level: %s", exc)
     except (ValueError, TypeError, KeyError) as exc:
         http_reached = True
-        print("=== JSON COMPANY READ ERROR ===")
-        print({"type": type(exc).__name__, "message": str(exc),
+        trace("=== JSON COMPANY READ ERROR ===")
+        trace({"type": type(exc).__name__, "message": str(exc),
         "http_status": getattr(client, "last_http_status", None), "raw_body": ""})
         logger.info("Tally JSON probe did not return a parseable JSON response: %s", exc)
 
-    print("=== JSON CAPABILITY RESPONSE ===")
-    print({"status": getattr(client, "last_http_status", None), "success": snapshot is not None})
+    trace("=== JSON CAPABILITY RESPONSE ===")
+    trace({"status": getattr(client, "last_http_status", None), "success": snapshot is not None})
     if snapshot is not None:
         detected = parse_tally_version(snapshot.get("tally_version_detected"))
         if detected:
@@ -152,29 +153,29 @@ def detect_tally_version_and_probe_json(client):
 
 
 def _log_tally_connection_check(result):
-    print("=== TALLY CONNECTION CHECK ===")
-    print("Configured Host:", settings.TALLY_HOST)
-    print("Configured Port:", settings.TALLY_PORT)
-    print("Resolved Host:", result.get("host"))
-    print("Resolved Port:", result.get("port"))
-    print("TCP Connected:", result.get("tcp_connected"))
-    print("HTTP Connected:", result.get("http_connected"))
-    print("ODBC Connected:", result.get("odbc_connected"))
-    print("Read Connected:", result.get("read_connected"))
-    print("Requested Transport:", result.get("requested_transport"))
-    print("Actual Transport:", result.get("actual_transport"))
-    print("JSON Connected:", result.get("json_connected"))
-    print("XML Connected:", result.get("xml_connected"))
-    print("Fallback Used:", result.get("fallback_used"))
-    print("Fallback Reason:", result.get("fallback_reason"))
-    print("Tally Process Detected:", result.get("tally_process_detected"))
-    print("Port Listening:", result.get("port_listening"))
-    print("Company Open:", result.get("company_open"))
-    print("Detected Company:", result.get("company_name"))
-    print("Detected GSTIN:", result.get("company_gstin"))
-    print("Can Import:", result.get("can_import"))
-    print("Error Code:", result.get("error_code"))
-    print("Error Message:", result.get("error_message"))
+    trace("=== TALLY CONNECTION CHECK ===")
+    trace("Configured Host:", settings.TALLY_HOST)
+    trace("Configured Port:", settings.TALLY_PORT)
+    trace("Resolved Host:", result.get("host"))
+    trace("Resolved Port:", result.get("port"))
+    trace("TCP Connected:", result.get("tcp_connected"))
+    trace("HTTP Connected:", result.get("http_connected"))
+    trace("ODBC Connected:", result.get("odbc_connected"))
+    trace("Read Connected:", result.get("read_connected"))
+    trace("Requested Transport:", result.get("requested_transport"))
+    trace("Actual Transport:", result.get("actual_transport"))
+    trace("JSON Connected:", result.get("json_connected"))
+    trace("XML Connected:", result.get("xml_connected"))
+    trace("Fallback Used:", result.get("fallback_used"))
+    trace("Fallback Reason:", result.get("fallback_reason"))
+    trace("Tally Process Detected:", result.get("tally_process_detected"))
+    trace("Port Listening:", result.get("port_listening"))
+    trace("Company Open:", result.get("company_open"))
+    trace("Detected Company:", result.get("company_name"))
+    trace("Detected GSTIN:", result.get("company_gstin"))
+    trace("Can Import:", result.get("can_import"))
+    trace("Error Code:", result.get("error_code"))
+    trace("Error Message:", result.get("error_message"))
 
 
 def step3_connection_check(client=None, odbc_connect=None):
@@ -244,8 +245,8 @@ def _step3_connection_check(client=None, odbc_connect=None):
                       failure_type=code, can_import=False)
         return result
 
-    print("=== CONNECTION ===")
-    print({"TCP": tcp_connected})
+    trace("=== CONNECTION ===")
+    trace({"TCP": tcp_connected})
 
     # STEP 2/3: version is only ELIGIBILITY to try JSON, never proof it will
     # work -- json_capability_confirmed (below) is the actual, live-probed
@@ -255,11 +256,11 @@ def _step3_connection_check(client=None, odbc_connect=None):
     json_supported_by_version = bool(version_tuple and select_transport(version_tuple) == "JSON")
     json_capability_confirmed = company_snapshot is not None
 
-    print("=== VERSION ===")
-    print({"detected": format_tally_version(version_tuple) if version_source == "DETECTED" else "",
+    trace("=== VERSION ===")
+    trace({"detected": format_tally_version(version_tuple) if version_source == "DETECTED" else "",
            "configured": settings.TALLY_VERSION, "source": version_source})
-    print("=== JSON PROBE ===")
-    print({"attempted": True, "success": json_capability_confirmed})
+    trace("=== JSON PROBE ===")
+    trace({"attempted": True, "success": json_capability_confirmed})
 
     requested_transport = "JSON" if json_supported_by_version else "XML"
     result.update(tally_version_detected=format_tally_version(version_tuple) if version_source == "DETECTED" else "",
@@ -274,43 +275,43 @@ def _step3_connection_check(client=None, odbc_connect=None):
         # STEP 5: JSON not confirmed (whatever the reason) -- try the
         # existing, known-good XML company read before giving up. JSON
         # failing must never fail the whole connection while XML works.
-        print("=== XML PROBE ===")
+        trace("=== XML PROBE ===")
         try:
             company_data = read_current_company_via_xml(active_client)
             result.update(xml_connected=True, actual_transport="XML")
             if json_supported_by_version:
                 result.update(fallback_used=True,
                               fallback_reason="Native JSON company read unavailable; XML HTTP integration used.")
-            print({"attempted": True, "success": True})
+            trace({"attempted": True, "success": True})
         except TallyConnectionError as exc:
-            print({"attempted": True, "success": False, "error": str(exc)})
+            trace({"attempted": True, "success": False, "error": str(exc)})
             logger.warning("Tally XML current-company read failed during Step 3: %s", exc)
             code = _step3_error_code(exc.code)
             if code not in {"TALLY_CONNECTION_REFUSED", "TALLY_CONNECTION_TIMEOUT"}:
                 code = "TALLY_TRANSPORT_UNAVAILABLE"
             result.update(error_code=code, error_message=str(exc) or "Neither JSON nor XML transport could read Tally.",
                           http_error=str(exc), http_connected=http_reached)
-            print("=== TRANSPORT ===")
-            print({"requested": requested_transport, "actual": "", "fallback": False})
-            print("=== FINAL ===")
-            print({"read_connected": False, "company_open": False, "error_code": result["error_code"]})
+            trace("=== TRANSPORT ===")
+            trace({"requested": requested_transport, "actual": "", "fallback": False})
+            trace("=== FINAL ===")
+            trace({"read_connected": False, "company_open": False, "error_code": result["error_code"]})
             return result
         except ET.ParseError as exc:
-            print({"attempted": True, "success": False, "error": str(exc)})
+            trace({"attempted": True, "success": False, "error": str(exc)})
             logger.exception("Tally XML current-company read returned invalid XML during Step 3")
             result.update(error_code="XML_TRANSPORT_UNAVAILABLE",
                           error_message=f"Tally returned invalid XML: {exc}",
                           http_error=f"Tally returned invalid XML: {exc}", http_connected=http_reached)
             return result
 
-    print("=== TRANSPORT ===")
-    print({"requested": requested_transport, "actual": result["actual_transport"], "fallback": result["fallback_used"]})
+    trace("=== TRANSPORT ===")
+    trace({"requested": requested_transport, "actual": result["actual_transport"], "fallback": result["fallback_used"]})
 
     name = company_data.get("company_name", "")
     state = company_data.get("company_state", "")
     gstin = company_data.get("company_gstin", "")
-    print("=== CURRENT COMPANY ===")
-    print({"name": name, "gstin": gstin, "state": state})
+    trace("=== CURRENT COMPANY ===")
+    trace({"name": name, "gstin": gstin, "state": state})
     result.update(read_connected=True, http_connected=True,
                   company_open=bool(name), company=name, company_name=name,
                   company_state=state, state=state, company_gstin=gstin, gstin=gstin,
@@ -326,8 +327,8 @@ def _step3_connection_check(client=None, odbc_connect=None):
     if not name:
         result.update(error_code="COMPANY_NOT_OPEN",
                       error_message="Tally is connected, but no company is open.")
-    print("=== FINAL ===")
-    print({"read_connected": result["read_connected"], "company_open": result["company_open"], "error_code": result["error_code"]})
+    trace("=== FINAL ===")
+    trace({"read_connected": result["read_connected"], "company_open": result["company_open"], "error_code": result["error_code"]})
 
     # ODBC is checked unconditionally (not just when no company is open) --
     # can_import below needs an accurate odbc_connected regardless of whether

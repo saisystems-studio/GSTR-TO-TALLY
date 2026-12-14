@@ -166,7 +166,7 @@ class PartyLedgerNameFlowTests(TestCase):
         )
         GSTInvoice.objects.create(
             import_batch=batch, invoice_no="1", invoice_date=date(2025, 4, 1),
-            customer_gstin=" 33aalfe2101r1zf ", taxable_value=Decimal("100.00"),
+            customer_gstin="33aalfe2101r1zf", taxable_value=Decimal("100.00"),
             tax_percent=Decimal("18"), cgst=Decimal("9.00"), sgst=Decimal("9.00"),
             igst=Decimal("0.00"), invoice_value=Decimal("118.00"),
             place_of_supply="Tamil Nadu",

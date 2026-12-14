@@ -17,4 +17,6 @@ urlpatterns = [
     path("session/guard/", v.SessionGuard.as_view()),
     path("logout/", v.Logout.as_view()),
     path("usage/", v.Usage.as_view()),
+    path("credentials/sync/", v.CredentialSync.as_view()),
+    path("credentials/status/", v.CredentialStatus.as_view()),
 ]

@@ -80,9 +80,14 @@ def is_multi_line_invoice(voucher):
 
 
 def component_total(voucher):
-    """Taxable + CGST + SGST + IGST + Cess, once at invoice level."""
+    """Taxable + CGST + SGST + IGST + Cess + Other Charges, once at invoice level.
+
+    Other Charges is posted as its own ledger line by both voucher builders,
+    so it must be part of the total that Round Off is measured against --
+    otherwise the charge is absorbed into Round Off as well and the voucher
+    is out of balance by exactly the charge amount."""
     return (money(voucher.get("taxable_total")) + money(voucher.get("cgst")) + money(voucher.get("sgst"))
-            + money(voucher.get("igst")) + money(voucher.get("cess")))
+            + money(voucher.get("igst")) + money(voucher.get("cess")) + money(voucher.get("other_charges")))
 
 
 def nearest_rupee(value):

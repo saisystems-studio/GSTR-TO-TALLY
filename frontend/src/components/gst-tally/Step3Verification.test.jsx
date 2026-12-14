@@ -70,3 +70,24 @@ test('success with a mismatching GSTIN or disconnected Tally does not navigate',
   await render({ ...base, licenseResult: { ...good(), company: { gstin_match: false }, ready: false, errors: [{ code: 'COMPANY_GSTIN_MISMATCH', message: 'x' }] }, companyResult: company })
   expect(onConfirmMasters).not.toHaveBeenCalled()
 })
+
+test('a return without a company GSTIN offers the open Tally company GSTIN, and only on an explicit click', async () => {
+  const onSelectGstin = vi.fn(() => Promise.resolve())
+  const missing = { company_verified: false, company_details_saved: false, company_error: 'SOURCE_COMPANY_GSTIN_MISSING',
+    current_tally_company_gstin: '33ABCFM7979B1Z7', current_tally_company_name: 'D', message: 'Unable to identify the company GSTIN from the uploaded return.' }
+  const license = { ...good(), ready: false, errors: [{ code: 'SOURCE_COMPANY_GSTIN_MISSING', message: 'Identify the company GSTIN from the uploaded return.' }] }
+  await render({ companyInfo: null, companyResult: missing, licenseResult: license, confirmLoading: false, confirmDone: false, confirmError: '',
+    onSelectGstin, onConfirmMasters: () => {}, onRetryLicense: () => {} })
+  expect(onSelectGstin).not.toHaveBeenCalled()
+  const button = [...document.querySelectorAll('button')].find(b => b.textContent.includes('Use GSTIN 33ABCFM7979B1Z7'))
+  expect(button).toBeTruthy()
+  await act(async () => { button.click() })
+  expect(onSelectGstin).toHaveBeenCalledWith('33ABCFM7979B1Z7')
+})
+
+test('a genuine GSTIN mismatch never offers the Tally GSTIN', async () => {
+  const mismatch = { company_verified: false, company_details_saved: false, company_error: 'COMPANY_GSTIN_MISMATCH', current_tally_company_gstin: '33ABCFM7979B1Z7' }
+  await render({ companyInfo: null, companyResult: mismatch, licenseResult: good(), confirmLoading: false, confirmDone: false, confirmError: '',
+    onSelectGstin: vi.fn(), onConfirmMasters: () => {}, onRetryLicense: () => {} })
+  expect(document.body.textContent).not.toContain('Use GSTIN')
+})

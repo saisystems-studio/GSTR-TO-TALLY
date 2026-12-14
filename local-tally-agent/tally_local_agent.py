@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import random
 import secrets
+import socket
 import ssl
 import sys
 import time
@@ -34,7 +35,7 @@ CONFIG_PATH = APP_DIR / 'credentials.dat'
 TALLY_URL = 'http://127.0.0.1:9000'
 API_PREFIX = '/api/gst-tally/local-agent/'
 HEALTH_PORT = 47831
-CONNECTOR_VERSION = '1.3.3'
+CONNECTOR_VERSION = '1.3.4'
 PROTOCOL_VERSION = 2   # /health exposes version, protocol and server.origin from this level
 class HealthState(TypedDict):
     paired: bool
@@ -168,17 +169,40 @@ def refresh_license(force=False):
     LICENSE_CACHE.update(full=full, public={**public_license(full), 'stale': False}, at=now, serial=tally['serial'], reachable=True)
 
 
-def watch_tally(interval=10, max_age=8):
-    """Keeps the health endpoint's real Tally state fresh, independent of whether the web server is reachable."""
+TALLY_CHANGED = threading.Event()   # set when TallyPrime starts or stops: the heartbeat reports it at once
+
+
+def tally_reachable():
+    return bool((HEALTH['tally'] or {}).get('reachable'))
+
+
+def tally_port_open(timeout=0.5):
+    """Cheap check that something listens on TallyPrime's port; no request is sent and nothing is logged."""
+    parts = urlsplit(TALLY_URL)
+    try:
+        socket.create_connection((parts.hostname, parts.port or 80), timeout=timeout).close()
+        return True
+    except OSError:
+        return False
+
+
+def watch_tally(interval=10, max_age=8, closed_interval=1.0):
+    """Keeps the health endpoint's real Tally state fresh, independent of whether the web server is reachable. While
+    TallyPrime is closed it is asked every second, so opening Tally is noticed (and reported to the server) within about
+    a second, with no manual step; once it answers, every few seconds is enough."""
     def loop():
         while True:
+            before = tally_reachable()
             try:
                 refresh_license()
-                if time.monotonic() - IDENTITY['at'] > max_age:   # the paired heartbeat already reads every few seconds
+                stale = time.monotonic() - IDENTITY['at'] > max_age   # the paired heartbeat already reads every few seconds
+                if stale or (not before and tally_port_open()):
                     read_tally_identity()   # records the real reachable/serial result in HEALTH['tally']
             except Exception:
                 logging.info('Tally watcher read failed; will retry.')
-            time.sleep(interval)
+            if tally_reachable() != before:
+                TALLY_CHANGED.set()
+            time.sleep(interval if tally_reachable() else closed_interval)
     threading.Thread(target=loop, daemon=True).start()
 
 
@@ -641,6 +665,7 @@ def enroll(origin, config):
         save_private(CONFIG_PATH, config)
 
 
+HEARTBEAT_SECONDS = 3
 HB: dict[str, Any] = {'lock': threading.Lock(), 'denied': 0, 'busy': False, 'identity': None, 'identity_at': 0.0, 'health': None, 'health_at': 0.0}
 
 
@@ -667,7 +692,9 @@ def heartbeat_loop(origin, config):
             logging.warning('Heartbeat refused (HTTP %d).', exc.code)
         except Exception as exc:
             logging.warning('Heartbeat failed (%s: %s).', type(exc).__name__, str(exc)[:120])
-        time.sleep(3)
+        # Every few seconds, or at once when TallyPrime has just started or stopped.
+        if TALLY_CHANGED.wait(HEARTBEAT_SECONDS):
+            TALLY_CHANGED.clear()
 
 
 DENIED_LIMIT = 15   # consecutive definite refusals of this credential (about a minute)

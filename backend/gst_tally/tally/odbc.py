@@ -4,6 +4,7 @@ import re
 from django.conf import settings
 from .client import TallyClient, endpoint, tcp_probe
 from .read_requests import build_company_query_xml
+from .debug_trace import trace
 
 logger = logging.getLogger(__name__)
 
@@ -63,10 +64,10 @@ def _active_financial_period(client=None):
         error = f"TALLY_FINANCIAL_YEAR_UNAVAILABLE: {exc}"
     else:
         error = "" if financial_year_from and financial_year_to else "TALLY_FINANCIAL_YEAR_UNAVAILABLE"
-    print("=== TALLY FINANCIAL PERIOD ===")
-    print("from =", financial_year_from)
-    print("to =", financial_year_to)
-    print("formatted =", financial_year)
+    trace("=== TALLY FINANCIAL PERIOD ===")
+    trace("from =", financial_year_from)
+    trace("to =", financial_year_to)
+    trace("formatted =", financial_year)
     return {"financial_year_from": financial_year_from,
             "financial_year_to": financial_year_to,
             "financial_year": financial_year,

@@ -20,3 +20,27 @@ class UniversalRegistration(models.Model):
     claimed_at = models.DateTimeField(null=True, blank=True)  # set while status=SENDING; stale claims are reset by the retry job
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
+
+
+class UniversalCredential(models.Model):
+    """The active Nexus Universal client credential, pushed by Nexus on every rotation (see credentials.py / credential_sync.py).
+    Secrets are stored only encrypted (Fernet); .env stays the bootstrap/fallback. One row per project code."""
+    project_code = models.CharField(max_length=40, unique=True)
+    client_id = models.CharField(max_length=64)
+    secret_enc = models.TextField()
+    secret_hint = models.CharField(max_length=8, blank=True)  # last 4 characters only
+    previous_client_id = models.CharField(max_length=64, blank=True)
+    previous_secret_enc = models.TextField(blank=True)
+    previous_valid_until = models.DateTimeField(null=True, blank=True)  # GSTR-side grace for the last good secret
+    rotated_at = models.DateTimeField()  # Nexus clock: orders pushes, older ones are refused
+    source = models.CharField(max_length=16, default="push")  # push | manual | env
+    status = models.CharField(max_length=16, default="ACTIVE")  # ACTIVE | REJECTED (Nexus answered 401 to it)
+    last_error_code = models.CharField(max_length=64, blank=True)
+    last_error_at = models.DateTimeField(null=True, blank=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+
+class CredentialSyncEvent(models.Model):
+    """Replay protection for credential pushes: every accepted event_id is kept (pruned after a day)."""
+    event_id = models.CharField(max_length=80, unique=True)
+    received_at = models.DateTimeField(auto_now_add=True, db_index=True)

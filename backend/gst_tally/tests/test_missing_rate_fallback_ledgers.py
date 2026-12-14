@@ -37,12 +37,16 @@ def _row(tax_percent, cgst="0", sgst="0", igst="0", cess="0", taxability_hint=""
         filing_period="", source_line={"source_row_number": 2, "Taxability": taxability_hint},
         supply_type="", item_name="", description="", hsn_sac="", quantity=None, unit="",
         rate=None, discount=Decimal("0.00"), other_charges=Decimal("0.00"), round_off=Decimal("0.00"),
+        original_period="", posting_period="",
     )
 
 
 class _FakeInvoiceQuery:
     def __init__(self, rows):
         self.rows = rows
+
+    def filter(self, **_kwargs):
+        return self
 
     def order_by(self, _field):
         return self.rows
@@ -59,7 +63,7 @@ class _FakeInvoiceQuery:
 
 def _voucher(return_type, row):
     batch = SimpleNamespace(
-        gst_return_type=return_type, invoices=_FakeInvoiceQuery([row]),
+        gst_return_type=return_type, invoices=_FakeInvoiceQuery([row]), uploaded_by_id=None,
         source_parties={GSTIN: {"party_name": "ABC", "trade_name": "ABC", "state": "Tamil Nadu"}},
         company_details={},
     )

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createConnectorMonitor, createMonitor, retryDelay, steadyDelay } from './connectorMonitor.js'
+import { createConnectorMonitor, createMonitor, retryDelay, steadyDelay, TALLY_WAIT_MS, waitingForTally } from './connectorMonitor.js'
 
 const up = { app: 'GSTR2TallyConnector', running: true }
 function harness(answers) {
@@ -64,4 +64,18 @@ test('focus checks at most once per gap; keepLast survives failures; resetOnIdle
   clock = 6000; fail = true; monitor.focus(); await monitor.refresh(); await monitor.refresh()
   assert.deepEqual(monitor.get(), { connected: true })
   stop(); assert.equal(monitor.get(), null)
+})
+test('while TallyPrime is closed the running Connector is asked every second; once Tally answers, the normal heartbeat resumes', async () => {
+  const closed = { ...up, paired: true, tally: { reachable: false, serial: '' } }
+  const open = { ...up, paired: true, tally: { reachable: true, serial: '1' } }
+  const answers = [closed, closed, open]
+  const timers = []
+  let calls = 0
+  const monitor = createMonitor({ probe: async () => answers[Math.min(calls++, answers.length - 1)], eventsOnly: true, quick: waitingForTally,
+    setTimer: (f, ms) => timers.push({ f, ms }), clearTimer: () => {}, hidden: () => false })
+  monitor.subscribe(() => {})
+  await monitor.refresh(); await monitor.refresh(); await monitor.refresh()
+  assert.deepEqual(timers.map(t => t.ms), [TALLY_WAIT_MS, TALLY_WAIT_MS, steadyDelay(1)])
+  assert.equal(TALLY_WAIT_MS, 1000)
+  assert.equal(waitingForTally({ running: true, paired: false, tally: { reachable: false } }), null)   // not paired: nothing to wait for
 })

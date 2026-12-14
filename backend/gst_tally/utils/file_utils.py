@@ -1,12 +1,24 @@
 import re
+from functools import lru_cache
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 from openpyxl.utils.datetime import from_excel
 
 HEADER_RE = re.compile(r"[^a-z0-9]+")
 
-def normalize_header(value):
+
+@lru_cache(maxsize=4096)
+def _normalize_header_cached(value):
     return HEADER_RE.sub("", str(value or "").strip().lower())
+
+
+def normalize_header(value):
+    # Called for every header of every row (~190k times for a 213-line return) on the same few dozen header
+    # strings, so the result is memoised; an unhashable value is simply normalised without the cache.
+    try:
+        return _normalize_header_cached(value)
+    except TypeError:
+        return HEADER_RE.sub("", str(value or "").strip().lower())
 
 def first_value(row, aliases, default=None):
     normalized = {normalize_header(k): v for k, v in row.items()}

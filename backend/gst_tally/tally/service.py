@@ -17,6 +17,7 @@ from gst_tally.models import (
     TallyVoucherMapping,
 )
 from gst_tally.services.party_lookup import party_eligibility
+from gst_tally.services.gst_lookup.service import active_provider_name
 from gst_tally.services.party_ledger_name import resolve_party_ledger_name
 from gst_tally.services.import_summary import (
     FAILED,
@@ -33,6 +34,7 @@ from gst_tally.services.company import (
     resolve_verified_company_gstin,
 )
 from .client import TallyClient, TallyConnectionError, UNBALANCED_VOUCHER_CODE
+from .debug_trace import trace, trace_enabled
 from .error_messages import normalize_tally_error
 from .connection import bulk_masters, connection_status, existing_masters, ledger_details
 from .odbc import (
@@ -439,21 +441,22 @@ def _assert_gst_master_payload_complete(master, payload, rate_mode="both"):
 
 
 def _write_master(client, master, company, rate_mode="both"):
-    if master.get("master_type") == "Party":
-        print("=== PARTY MASTER PAYLOAD ===")
-        print("name:", master.get("name", ""))
-        print("mailing_name:", master.get("mailing_name") or master.get("name", ""))
-        print("address:", master.get("address", ""))
-        print("state:", master.get("state", ""))
-        print("country:", master.get("country") or "India")
-        print("pincode:", master.get("pincode", ""))
-        print("gst_registration_type:", master.get("registration_type", ""))
-        print("gstin:", master.get("gstin", ""))
+    if master.get("master_type") == "Party" and trace_enabled():
+        trace("=== PARTY MASTER PAYLOAD ===")
+        trace("name:", master.get("name", ""))
+        trace("mailing_name:", master.get("mailing_name") or master.get("name", ""))
+        trace("address:", master.get("address", ""))
+        trace("state:", master.get("state", ""))
+        trace("country:", master.get("country") or "India")
+        trace("pincode:", master.get("pincode", ""))
+        trace("gst_registration_type:", master.get("registration_type", ""))
+        trace("gstin:", master.get("gstin", ""))
 
     payload = _native_master_payload(master, company, rate_mode)
     _assert_gst_master_payload_complete(master, payload, rate_mode)
-    print("=== NATIVE TALLY MASTER JSON ===")
-    print(json.dumps(payload, ensure_ascii=True, indent=2))
+    if trace_enabled():
+        trace("=== NATIVE TALLY MASTER JSON ===")
+        trace(json.dumps(payload, ensure_ascii=True, indent=2))
     return client.import_json(payload, "All Masters")
 
 
@@ -2023,6 +2026,7 @@ def prepare(batch, company_state=None):
             gstin__in={voucher.get("party", {}).get("gstin", "") for voucher in vouchers}
         )
     }
+    provider_name = active_provider_name()
     output = []
     for voucher in vouchers:
         party = voucher["party"]
@@ -2031,6 +2035,7 @@ def prepare(batch, company_state=None):
             party["name"],
             party["gstin"],
             party.get("state", ""),
+            provider_name=provider_name,
         )
         # Voucher construction intentionally keeps the uploaded source party
         # untouched for import calculations.  Preview presentation, however,
@@ -2278,8 +2283,8 @@ def prepare(batch, company_state=None):
     # "DEBUG OUTPUT" section): makes it obvious, per batch, why a required
     # master was included or skipped -- remove once the fix is confirmed in
     # production.
-    print("=== MASTER PREPARATION DEBUG ===")
-    print(
+    trace("=== MASTER PREPARATION DEBUG ===")
+    trace(
         {
             "eligible_voucher_count": len(eligible_vouchers),
             "required_party_names": [
@@ -2300,7 +2305,7 @@ def prepare(batch, company_state=None):
     )
     for debug_voucher in eligible_vouchers:
         for allocation in debug_voucher.get("rate_allocations") or [{}]:
-            print(
+            trace(
                 {
                     "invoice_number": debug_voucher.get("invoice_number", ""),
                     "return_type": batch.gst_return_type,
@@ -2924,10 +2929,10 @@ def prepare_master_results(batch, client=None, progress=None):
     )
     if not financial_year_available and not financial_year_error:
         financial_year_error = "TALLY_FINANCIAL_YEAR_UNAVAILABLE"
-    print("=== TALLY FINANCIAL PERIOD ===")
-    print("from =", financial_year_from)
-    print("to =", financial_year_to)
-    print("formatted =", financial_year)
+    trace("=== TALLY FINANCIAL PERIOD ===")
+    trace("from =", financial_year_from)
+    trace("to =", financial_year_to)
+    trace("formatted =", financial_year)
     company.update(
         company_name=connection.get("company_name", ""),
         company=connection.get("company_name", ""),
@@ -2999,9 +3004,9 @@ def prepare_master_results(batch, client=None, progress=None):
             else "The selected Tally company details are incomplete."
         )
     )
-    print("=== MASTER PREPARATION BATCH ===", batch.id)
-    print("=== MASTER ROW COUNT ===", len(rows))
-    print(
+    trace("=== MASTER PREPARATION BATCH ===", batch.id)
+    trace("=== MASTER ROW COUNT ===", len(rows))
+    trace(
         "=== MASTER SUMMARY ===",
         {
             **master_summary,
@@ -3010,7 +3015,7 @@ def prepare_master_results(batch, client=None, progress=None):
             "company_status": company_status,
         },
     )
-    print(
+    trace(
         "=== MASTER STATUS DEBUG ===",
         {
             "batch_id": batch.id,
@@ -4101,8 +4106,8 @@ def import_batch(batch, client=None, progress_callback=None, should_pause_callba
                 actual_properties = {**expected_mock_fields, **actual_properties}
             verification = _verify_master_properties(master, actual_properties)
             if master.get("master_type") in ("Sales", "Purchase", "Tax"):
-                print("=== MASTER ENSURE ===")
-                print(
+                trace("=== MASTER ENSURE ===")
+                trace(
                     {
                         "name": master["name"],
                         "master_type": master["master_type"],
@@ -4120,20 +4125,22 @@ def import_batch(batch, client=None, progress_callback=None, should_pause_callba
                 # and build_master (XML) actually use for rateoftaxcalculation.
                 # Logged honestly: this is NOT necessarily the live transport --
                 # see canonical_model/actual_transport below.
-                canonical_json = build_json_master(master, target_name)
-                print("=== TALLY MASTER JSON ===")
-                print(
-                    {
-                        **canonical_json["tallymessage"][0],
-                        "canonical_model": "JSON",
-                        "actual_transport": "JSON",
-                    }
-                )
-                print("=== LEDGER RATE TRACE (before repair) ===")
-                print(_ledger_rate_trace(master, target_name, actual_properties))
+                if trace_enabled():
+                    canonical_json = build_json_master(master, target_name)
+                    trace("=== TALLY MASTER JSON ===")
+                    trace(
+                        {
+                            **canonical_json["tallymessage"][0],
+                            "canonical_model": "JSON",
+                            "actual_transport": "JSON",
+                        }
+                    )
+                trace("=== LEDGER RATE TRACE (before repair) ===")
+                if trace_enabled():
+                    trace(_ledger_rate_trace(master, target_name, actual_properties))
                 if not verification["valid"]:
-                    print("=== MASTER RE-READ (before repair) ===")
-                    print(
+                    trace("=== MASTER RE-READ (before repair) ===")
+                    trace(
                         {
                             "actual_parent": actual_properties.get("parent", ""),
                             "actual_gst_applicable": actual_properties.get(
@@ -4156,8 +4163,8 @@ def import_batch(batch, client=None, progress_callback=None, should_pause_callba
                             "gst_rates": actual_properties.get("gst_rates", {}),
                         }
                     )
-                    print("=== MASTER VERIFICATION (before repair) ===")
-                    print(
+                    trace("=== MASTER VERIFICATION (before repair) ===")
+                    trace(
                         {
                             "valid": verification["valid"],
                             "reason": verification["reason"],
@@ -4166,8 +4173,9 @@ def import_batch(batch, client=None, progress_callback=None, should_pause_callba
             elif (
                 master.get("master_type") == "Tax" and master.get("tax_type") == "Cess"
             ):
-                print("=== CESS TRACE (before repair) ===")
-                print(_cess_trace(master, vouchers, actual_properties))
+                trace("=== CESS TRACE (before repair) ===")
+                if trace_enabled():
+                    trace(_cess_trace(master, vouchers, actual_properties))
             if not verification["valid"]:
                 # Only repair the exact canonical ledger. A fuzzy candidate with
                 # incompatible properties is never silently altered or reused.
@@ -4200,8 +4208,8 @@ def import_batch(batch, client=None, progress_callback=None, should_pause_callba
                 refreshed = ledger_details(repair["name"], target_name, client)
                 verification = _verify_master_properties(master, refreshed)
                 if master.get("master_type") in ("Sales", "Purchase", "Tax"):
-                    print("=== MASTER REPAIR WRITE ===")
-                    print(
+                    trace("=== MASTER REPAIR WRITE ===")
+                    trace(
                         {
                             "name": matched_raw,
                             "request_payload": build_master(repair, target_name).decode(
@@ -4212,8 +4220,8 @@ def import_batch(batch, client=None, progress_callback=None, should_pause_callba
                             ),
                         }
                     )
-                    print("=== MASTER RE-READ (after repair) ===")
-                    print(
+                    trace("=== MASTER RE-READ (after repair) ===")
+                    trace(
                         {
                             "actual_parent": refreshed.get("parent", ""),
                             "actual_gst_applicable": refreshed.get(
@@ -4236,8 +4244,8 @@ def import_batch(batch, client=None, progress_callback=None, should_pause_callba
                             "gst_rates": refreshed.get("gst_rates", {}),
                         }
                     )
-                    print("=== MASTER VERIFICATION (after repair) ===")
-                    print(
+                    trace("=== MASTER VERIFICATION (after repair) ===")
+                    trace(
                         {
                             "valid": verification["valid"],
                             "reason": verification["reason"],
@@ -4245,8 +4253,9 @@ def import_batch(batch, client=None, progress_callback=None, should_pause_callba
                     )
                 strategy, strategy_trace, gst_master_trace = "A", None, None
                 if master.get("master_type") in ("Sales", "Purchase"):
-                    print("=== LEDGER RATE TRACE (after repair) ===")
-                    print(_ledger_rate_trace(repair, target_name, refreshed))
+                    trace("=== LEDGER RATE TRACE (after repair) ===")
+                    if trace_enabled():
+                        trace(_ledger_rate_trace(repair, target_name, refreshed))
                     if response.accepted and not verification["valid"]:
                         response, refreshed, verification, strategy, strategy_trace = (
                             _repair_gst_account_rate_with_fallback(
@@ -4259,27 +4268,29 @@ def import_batch(batch, client=None, progress_callback=None, should_pause_callba
                             )
                         )
                         if strategy != "A":
-                            print("=== GST MASTER AUTO CREATE TRACE (Strategy B) ===")
-                            print(
+                            trace("=== GST MASTER AUTO CREATE TRACE (Strategy B) ===")
+                            trace(
                                 {
                                     "ledger_name": repair["name"],
                                     "strategy_used": strategy,
                                     **strategy_trace,
                                 }
                             )
-                            print("=== LEDGER RATE TRACE (after Strategy B) ===")
-                            print(_ledger_rate_trace(repair, target_name, refreshed))
+                            trace("=== LEDGER RATE TRACE (after Strategy B) ===")
+                            if trace_enabled():
+                                trace(_ledger_rate_trace(repair, target_name, refreshed))
                     gst_master_trace = _gst_ledger_master_trace(
                         repair, target_name, response, refreshed, verification, client
                     )
-                    print("=== GST LEDGER MASTER TRACE ===")
-                    print(gst_master_trace)
+                    trace("=== GST LEDGER MASTER TRACE ===")
+                    trace(gst_master_trace)
                 elif (
                     master.get("master_type") == "Tax"
                     and master.get("tax_type") == "Cess"
                 ):
-                    print("=== CESS TRACE (after repair) ===")
-                    print(_cess_trace(repair, vouchers, refreshed))
+                    trace("=== CESS TRACE (after repair) ===")
+                    if trace_enabled():
+                        trace(_cess_trace(repair, vouchers, refreshed))
                 # Some existing Tally tax ledgers accept ALTERED=1 but keep an
                 # immutable/blank GST duty head.  Preserve that ledger and create
                 # a deterministic, correctly classified replacement instead of
@@ -4505,15 +4516,17 @@ def import_batch(batch, client=None, progress_callback=None, should_pause_callba
             if master_status in {"Created", "Existing"} and not verification["valid"]:
                 master_status = "Failed"
             if master.get("master_type") in ("Sales", "Purchase") and queried:
-                print("=== LEDGER RATE TRACE (create) ===")
-                print(_ledger_rate_trace(master, target_name, queried))
+                trace("=== LEDGER RATE TRACE (create) ===")
+                if trace_enabled():
+                    trace(_ledger_rate_trace(master, target_name, queried))
             elif (
                 master.get("master_type") == "Tax"
                 and master.get("tax_type") == "Cess"
                 and queried
             ):
-                print("=== CESS TRACE (create) ===")
-                print(_cess_trace(master, vouchers, queried))
+                trace("=== CESS TRACE (create) ===")
+                if trace_enabled():
+                    trace(_cess_trace(master, vouchers, queried))
             strategy, strategy_trace = "A", None
             if (
                 master.get("master_type") in ("Sales", "Purchase")
@@ -4536,24 +4549,25 @@ def import_batch(batch, client=None, progress_callback=None, should_pause_callba
                     )
                 )
                 if strategy != "A":
-                    print("=== GST MASTER AUTO CREATE TRACE (Strategy B) ===")
-                    print(
+                    trace("=== GST MASTER AUTO CREATE TRACE (Strategy B) ===")
+                    trace(
                         {
                             "ledger_name": master["name"],
                             "strategy_used": strategy,
                             **strategy_trace,
                         }
                     )
-                    print("=== LEDGER RATE TRACE (after Strategy B) ===")
-                    print(_ledger_rate_trace(master, target_name, queried))
+                    trace("=== LEDGER RATE TRACE (after Strategy B) ===")
+                    if trace_enabled():
+                        trace(_ledger_rate_trace(master, target_name, queried))
                 master_status = "Created" if verification["valid"] else "Failed"
             gst_master_trace = None
             if master.get("master_type") in ("Sales", "Purchase") and queried:
                 gst_master_trace = _gst_ledger_master_trace(
                     master, target_name, response, queried, verification, client
                 )
-                print("=== GST LEDGER MASTER TRACE ===")
-                print(gst_master_trace)
+                trace("=== GST LEDGER MASTER TRACE ===")
+                trace(gst_master_trace)
             both_strategies_failed = strategy == "B_FAILED"
             rate_related_failure = both_strategies_failed and master.get(
                 "master_type"
@@ -5231,11 +5245,12 @@ def import_batch(batch, client=None, progress_callback=None, should_pause_callba
         tally_match = find_voucher(preflight["vouchers"], voucher)
         if tally_match:
             try:
-                # Through the Connector one query returns the whole company, so never repeat it per voucher when the
-                # preflight read of this same run already proves a full match.
-                existing_check = (
-                    voucher_verification_module.verify_against_read(client, target_name, voucher, preflight)
-                    if _is_relay(client) else verify_voucher(client, target_name, voucher))
+                # The preflight read of this same run already holds every voucher of the period, so a full match
+                # there needs no further Tally read; anything short of a full match is re-queried by
+                # verify_against_read itself. Re-reading per voucher (as the direct client used to) cost one whole
+                # period export for every voucher already present: 199 reads and ~150 s for a 220-invoice re-upload.
+                existing_check = voucher_verification_module.verify_against_read(
+                    client, target_name, voucher, preflight, requery=verify_voucher)
             except TallyConnectionError as exc:
                 # A transient Tally read failure during this duplicate-check
                 # query must never abort the rest of the batch (see task spec:
@@ -5652,8 +5667,8 @@ def import_batch(batch, client=None, progress_callback=None, should_pause_callba
                         party=voucher.get("party", {}).get("name", ""),
                         date=voucher.get("invoice_date", ""),
                     )
-                    print(f"=== FAILED VOUCHER {voucher.get('invoice_number', '')} ===")
-                    print(
+                    trace(f"=== FAILED VOUCHER {voucher.get('invoice_number', '')} ===")
+                    trace(
                         {
                             "invoice": voucher.get("invoice_number", ""),
                             "date": voucher.get("invoice_date", ""),
@@ -5661,8 +5676,8 @@ def import_batch(batch, client=None, progress_callback=None, should_pause_callba
                             "gstin": voucher.get("party", {}).get("gstin", ""),
                         }
                     )
-                    print("=== ACCOUNTING ===")
-                    print(
+                    trace("=== ACCOUNTING ===")
+                    trace(
                         {
                             "taxable": tally_error["debit_total"],
                             "cgst": voucher.get("cgst", ""),
@@ -5673,29 +5688,29 @@ def import_batch(batch, client=None, progress_callback=None, should_pause_callba
                             "invoice_total": voucher.get("invoice_total", ""),
                         }
                     )
-                    print("=== LEDGER ENTRIES ===")
-                    print(tally_error["ledger_entries"])
-                    print("=== BALANCE ===")
-                    print(
+                    trace("=== LEDGER ENTRIES ===")
+                    trace(tally_error["ledger_entries"])
+                    trace("=== BALANCE ===")
+                    trace(
                         {
                             "debit": tally_error["debit_total"],
                             "credit": tally_error["credit_total"],
                             "difference": tally_error["balance_difference"],
                         }
                     )
-                    print("=== MASTER CHECK ===")
-                    print(
+                    trace("=== MASTER CHECK ===")
+                    trace(
                         {
                             "party": voucher.get("party", {}).get("name", ""),
                             "sales_ledgers": tally_error["accounting_ledgers"],
                         }
                     )
-                    print("=== REQUEST ===")
-                    print(tally_error["request_payload"])
-                    print("=== TALLY RAW RESPONSE ===")
-                    print(tally_error["raw_response"])
-                    print("=== COMPARISON WITH WORKING VOUCHER ===")
-                    print(tally_error["comparison_with_working_voucher"])
+                    trace("=== REQUEST ===")
+                    trace(tally_error["request_payload"])
+                    trace("=== TALLY RAW RESPONSE ===")
+                    trace(tally_error["raw_response"])
+                    trace("=== COMPARISON WITH WORKING VOUCHER ===")
+                    trace(tally_error["comparison_with_working_voucher"])
                 else:
                     # Tally accepted the write (CREATED/ALTERED>0) but the query-back could not
                     # confirm it -- a different, much less severe outcome than a Tally rejection.

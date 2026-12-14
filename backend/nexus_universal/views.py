@@ -170,10 +170,74 @@ class TestConnection(APIView):
             except client.UniversalError as e:
                 reachable = e.status != 502
                 creds_valid = (e.status not in (401, 403)) if reachable else None
+        from . import credentials
+        cs = credentials.status()
         out = {
             "enabled": settings.NEXUS_UNIVERSAL_ENABLED, "configured": configured,
+            "credential_source": cs["source"], "secret_hint": cs["secret_hint"], "credential_sync_enabled": cs["sync_enabled"],
             "credentials_valid": creds_valid, "nexus_reachable": reachable,
             **{f"{s}_tested": bool(st.get(s)) for s in STEPS},
         }
         out["integration_verified"] = bool(creds_valid) and all(st.get(s) for s in STEPS)
         return Response(out)
+
+
+class CredentialSync(APIView):
+    """Receives a rotated client secret pushed by Nexus (credential_sync.py protocol v1). No session/JWT auth: the HMAC over the raw
+    body with NEXUS_CREDENTIAL_SYNC_KEY is the authentication. 404 while the key is not configured. Responses never echo the secret."""
+    authentication_classes = []
+    permission_classes = [AllowAny]
+
+    def post(self, request):
+        import datetime
+        import logging
+        from django.db import IntegrityError, transaction
+        from django.utils import timezone
+        from . import credential_sync as cs, credentials
+        from .models import CredentialSyncEvent
+        log = logging.getLogger("nexus_universal.credential_sync")
+        key = settings.NEXUS_CREDENTIAL_SYNC_KEY
+        if not key:
+            return Response({"detail": "Not found"}, status=404)
+
+        def fail(code, status, message):
+            log.warning("nexus credential push refused code=%s ip=%s", code, _ip(request))
+            return Response({"ok": False, "error": {"code": code, "message": message}}, status=status)
+
+        k = f"nu:thr:credsync:{_ip(request)}"
+        cache.add(k, 0, 60)
+        try:
+            if cache.incr(k) > 30:
+                return fail("RATE_LIMITED", 429, "Too many requests")
+        except ValueError:
+            pass
+        try:
+            raw = request.body
+            p = cs.verify_push(key, raw, request.headers.get(cs.TS_HEADER), request.headers.get(cs.SIG_HEADER),
+                               skew=settings.NEXUS_CREDENTIAL_SYNC_SKEW_SECONDS)
+        except cs.SyncError as e:
+            return fail(e.code, e.status, e.message)
+        if p["project_code"] != settings.NEXUS_UNIVERSAL_PROJECT_CODE:
+            return fail("PROJECT_MISMATCH", 403, "This GSTR backend is not configured for that project.")
+        try:
+            with transaction.atomic():
+                CredentialSyncEvent.objects.filter(received_at__lt=timezone.now() - datetime.timedelta(days=1)).delete()
+                CredentialSyncEvent.objects.create(event_id=p["event_id"])
+                row = credentials.store(p["client_id"], p["secret"], p["rotated_at"], source="push")
+        except IntegrityError:
+            return fail("REPLAY", 409, "This credential push was already received.")
+        except credentials.StaleRotation:
+            return fail("STALE_ROTATION", 409, "A newer credential is already active.")
+        credentials.invalidate()  # again after commit: no worker thread may cache the pre-commit row
+        log.info("nexus credential push accepted event_id=%s client_id=%s", p["event_id"], p["client_id"])
+        return Response({"ok": True, "data": {"client_id": row.client_id, "secret_hint": f"…{row.secret_hint}",
+                                              "rotated_at": row.rotated_at.isoformat(), "accepted": True}})
+
+
+class CredentialStatus(APIView):
+    """Staff-only, non-secret: which credential is in use (source + last-4 hint), sync state and the last Nexus rejection."""
+    permission_classes = [IsAdminUser]
+
+    def get(self, request):
+        from . import credentials
+        return Response(credentials.status())

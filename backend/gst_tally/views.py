@@ -44,7 +44,7 @@ from .tally.import_job import get_active_job_for_batch, get_job, request_pause, 
 from .services.gst_lookup.base import (GSTLookupAuthenticationError, GSTLookupConfigurationError,
                                        GSTLookupNotFoundError, GSTLookupProviderError,
                                        GSTLookupRateLimitError, GSTLookupTimeoutError)
-from .services.gst_lookup.service import GSTLookupService
+from .services.gst_lookup.service import GSTLookupService, active_provider_name
 from .services.gst_lookup.providers.sandbox import (SandboxAuthenticationFailure, SandboxGSTProvider,
                                                      SandboxOTPRequestFailure, SandboxOTPRequired)
 
@@ -267,6 +267,7 @@ class GSTLookupBulkView(APIView):
         rows = []
         counts = {name: 0 for name in ("Existing", "Fetched", "Fetched via Fallback", "Incomplete",
                                        "Not Found", "Invalid", "Rate Limited", "Failed", "Sandbox Lookup Failed", "OTP Required")}
+        provider = str(GSTLookupService.status().get("provider"))
         for gstin in gstins:
             if not valid_gstin(gstin):
                 lookup_status, party = "Invalid", None
@@ -281,19 +282,19 @@ class GSTLookupBulkView(APIView):
                 except SandboxOTPRequired:
                     lookup_status, party = "OTP Required", None
                 except GSTLookupNotFoundError:
-                    lookup_status, party = ("Sandbox Lookup Failed" if str(GSTLookupService.status().get("provider")) == "sandbox" else "Not Found"), None
+                    lookup_status, party = ("Sandbox Lookup Failed" if provider == "sandbox" else "Not Found"), None
                 except GSTLookupRateLimitError:
                     lookup_status, party = "Rate Limited", None
                 except (GSTLookupTimeoutError, GSTLookupProviderError, GSTLookupAuthenticationError,
                         GSTLookupConfigurationError):
-                    lookup_status, party = ("Sandbox Lookup Failed" if str(GSTLookupService.status().get("provider")) == "sandbox" else "Failed"), None
+                    lookup_status, party = ("Sandbox Lookup Failed" if provider == "sandbox" else "Failed"), None
                 except Exception:
                     lookup_status, party = "Failed", None
             counts[lookup_status] += 1
             data = GSTLookupService._party_data(party) if party else {"gstin": gstin}
             normalized = _normalized_lookup_data(data)
-            eligibility = party_eligibility(party) if party else {"tally_ready": False, "reason": "Party name unavailable"}
-            if str(GSTLookupService.status().get("provider")) != "sandbox" and eligibility["tally_ready"] and eligibility.get("warning"): lookup_status = "Ready with Warning"
+            eligibility = party_eligibility(party, provider_name=provider) if party else {"tally_ready": False, "reason": "Party name unavailable"}
+            if provider != "sandbox" and eligibility["tally_ready"] and eligibility.get("warning"): lookup_status = "Ready with Warning"
             rows.append({"success": lookup_status not in {"Invalid", "Not Found", "Failed", "Sandbox Lookup Failed", "OTP Required"},
                          "gstin": gstin, "lookup_status": lookup_status,
                          "gst_status": normalized["gst_status"],
@@ -562,14 +563,22 @@ def _batch_gstin_diagnostics(batch):
 def _has_blank_gstin(batch):
     return not _batch_party_gstins(batch)
 
-def _apply_batch_eligibility(batch, rows):
-    sandbox = str(GSTLookupService.status().get("provider") or "") == "sandbox"
+def _parties_by_gstin(gstins):
+    wanted = {gstin for gstin in gstins if gstin and gstin != "-"}
+    return {party.gstin: party for party in GSTParty.objects.filter(gstin__in=wanted)} if wanted else {}
+
+
+def _apply_batch_eligibility(batch, rows, parties=None):
+    provider = str(GSTLookupService.status().get("provider") or "")
+    sandbox = provider == "sandbox"
     source_parties = batch.source_parties or {}
+    if parties is None:
+        parties = _parties_by_gstin(row["gstin"] for row in rows)
     for row in rows:
         if row["gstin"] == "-": continue
-        party = GSTParty.objects.filter(gstin=row["gstin"]).first()
+        party = parties.get(row["gstin"])
         source_name = resolve_party_ledger_name(source=source_parties.get(row["gstin"]) or {}, gstin="")
-        eligibility = party_eligibility(party, source_name, row["gstin"])
+        eligibility = party_eligibility(party, source_name, row["gstin"], provider_name=provider)
         row.update({key: value for key, value in eligibility.items()
                     if key not in {"name", "name_source", "party_name"}})
         if row.get("name_source") == "GSTIN" and eligibility.get("party_name") and eligibility.get("party_name") != row["gstin"]:
@@ -621,16 +630,21 @@ class BatchPartiesView(APIView):
     def get(self, request, pk):
         batch = get_object_or_404(GSTImportBatch, pk=pk)
         rows = []
-        for gstin in _batch_party_gstins(batch):
-            party = GSTParty.objects.filter(gstin=gstin).first()
+        gstins = _batch_party_gstins(batch)
+        # One query for every party and one provider read for the whole batch,
+        # instead of several queries per GSTIN.
+        parties = _parties_by_gstin(gstins)
+        provider = active_provider_name()
+        for gstin in gstins:
+            party = parties.get(gstin)
             if not valid_gstin(gstin):
-                rows.append(result_row(gstin, "Invalid"))
+                rows.append(result_row(gstin, "Invalid", provider_name=provider))
                 continue
-            if party_is_fresh(party): rows.append(result_row(gstin, "Completed Manually" if party.lookup_status == "Completed Manually" else "Existing", party))
-            elif party and party.lookup_status in {"Rate Limited", "Failed", "Not Found", "Sandbox Lookup Failed", "Sandbox Not Configured", "OTP Required", "Sandbox Session Required", "Sandbox Session Failed"}: rows.append(result_row(gstin, party.lookup_status, party))
-            elif party and party.party_data_status == "Incomplete": rows.append(result_row(gstin, "Incomplete", party))
-            else: rows.append(result_row(gstin, "Pending", party))
-        _apply_batch_eligibility(batch, rows)
+            if party_is_fresh(party): rows.append(result_row(gstin, "Completed Manually" if party.lookup_status == "Completed Manually" else "Existing", party, provider_name=provider))
+            elif party and party.lookup_status in {"Rate Limited", "Failed", "Not Found", "Sandbox Lookup Failed", "Sandbox Not Configured", "OTP Required", "Sandbox Session Required", "Sandbox Session Failed"}: rows.append(result_row(gstin, party.lookup_status, party, provider_name=provider))
+            elif party and party.party_data_status == "Incomplete": rows.append(result_row(gstin, "Incomplete", party, provider_name=provider))
+            else: rows.append(result_row(gstin, "Pending", party, provider_name=provider))
+        _apply_batch_eligibility(batch, rows, parties=parties)
         configured = lookup_is_configured()
         ready = sum(bool(row.get("tally_ready")) for row in rows)
         warnings = sum(row.get("status") == "Ready with Warning" for row in rows)
